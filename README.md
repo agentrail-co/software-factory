@@ -7,7 +7,7 @@
 Software Factory is an open-source, local-first orchestration and verification layer for developers and teams who run Claude Code, Codex, Gemini CLI, OpenCode or Pi and want every change tested in a clean sandbox and approved by a person before it merges.
 
 [![CI](https://github.com/agentrail-co/software-factory/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/agentrail-co/software-factory/actions/workflows/ci.yml)
-[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![License: Apache 2.0 (see NOTICE)](https://img.shields.io/badge/license-Apache%202.0%20(see%20NOTICE)-blue.svg)](NOTICE)
 [![Status: pre-1.0](https://img.shields.io/badge/status-pre--1.0-orange.svg)](CHANGELOG.md)
 
 [Quickstart](#quickstart) · [How it works](#how-it-works) · [Docs](#documentation) · [Contributing](#contributing) · [AgentRail](https://agentrail.co/?utm_source=github&utm_medium=readme&utm_campaign=software-factory)
@@ -147,7 +147,7 @@ Software Factory is **pre-1.0** (source version `0.2.0`, unreleased). The `facto
 | [Solo Quickstart](docs/quickstart.md) | `factory init`, the Docker runner and egress gateway, the GitHub App, and your first live agent PR |
 | [Team Quickstart](docs/team-quickstart.md) | A coordinator with workers over Tailscale or Headscale, Slack, Linear, Sentry and PagerDuty intake, the team directory and policies |
 | [GitHub Action and verify-only mode](action/README.md) | Gates and config diffs on pull requests in GitHub Actions |
-| [CLI reference](packages/cli/README.md) | `init`, `validate`, `plan`, `explain`, `simulate`, `replay`, `findings`, `up`, `github-app` and the CEL scopes |
+| [CLI reference](packages/cli/README.md) | `init`, `baseline`, `validate`, `plan`, `explain`, `simulate`, `replay`, `findings`, `up`, `github-app`, `worker`, `runner`, `replica`, `relay`, `team`, `pack`, operator commands and the CEL scopes |
 | [Config examples](examples/README.md) | Valid `factory/v1beta1` configs for code, fanout, SRE, DevOps, performance and design workflows |
 | [Mac app](apps/mac/README.md) | Building and testing the macOS app, and connecting it to a local engine, a team coordinator or a hosted server |
 | [Deploy on Render](docs/deploy-render.md) | Running `apps/hosted` locally or on Render with SQLite or Postgres RLS |
