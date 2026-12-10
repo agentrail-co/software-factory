@@ -176,7 +176,7 @@ export async function prepareBenchmarkExecutor(input: {
         ...(body === undefined ? {} : { body }),
         ...(repo === undefined ? {} : { repo }),
         ...(baseSha === undefined ? {} : { baseSha }),
-        ...(workItem ? { requester: workItem.requester } : {}),
+        ...(workItem ? { requester: workItem.requester, source: workItem.source } : {}),
         ...(workItem?.labels ? { labels: workItem.labels } : {}),
         ...(workItem?.params ? { params: workItem.params } : {}),
       },

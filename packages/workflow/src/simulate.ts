@@ -26,7 +26,13 @@ import type {
 } from "@agentrail/contracts";
 import { type ChangeStats, NO_CHANGE } from "./cel.ts";
 import type { CompiledFactory, CompiledWorkflow } from "./compile.ts";
-import type { BudgetPolicy, CostEstimator, TeamPolicyView, TriageResult } from "./contract.ts";
+import type {
+  BudgetPolicy,
+  CostEstimator,
+  TeamPolicyView,
+  TriageResult,
+  WorkItemRequest,
+} from "./contract.ts";
 import { createCoordinator } from "./coordinator.ts";
 import type { EngineApprovalPolicies } from "./decide.ts";
 import { workflowEngine } from "./engine.ts";
@@ -127,6 +133,7 @@ export async function simulate(
     labels?: string[];
     params?: Record<string, unknown>;
     requester?: Principal;
+    source?: Omit<WorkItemRequest["source"], "deliveryId">;
   },
   scenario: Scenario = {},
 ): Promise<SimulationResult> {
@@ -193,7 +200,7 @@ export async function simulate(
   const coordinator = createCoordinator({ engine, factory, estimator, scheduler });
   const requester = input.requester ?? SIMULATED.requester;
   const submitted = await coordinator.submitWorkItem({
-    source: { type: "web", deliveryId: "simulate-1" },
+    source: { ...(input.source ?? { type: "web" }), deliveryId: "simulate-1" },
     title: input.title,
     ...(input.body === undefined ? {} : { body: input.body }),
     requester,

@@ -217,7 +217,7 @@ describe("workflow benchmark executor", () => {
       "    - { id: implement, kind: agent, outputs: [change], gates: [acme_tests] }",
       `    - id: implement
       kind: agent
-      when: "has(work.labels) && 'parser' in work.labels"
+      when: "work.source.type == 'github.issue' && has(work.labels) && 'parser' in work.labels"
       outputs: [change]
       gates: [acme_tests]`,
     );
@@ -230,11 +230,17 @@ describe("workflow benchmark executor", () => {
     if (!workflow) throw new Error("Could not compile the Acme workflow");
     const historical = await simulate(
       workflow,
-      { title: "Acme parser regression", labels: ["parser"], repo: "acme/app" },
+      {
+        title: "Acme parser regression",
+        labels: ["parser"],
+        repo: "acme/app",
+        source: { type: "github.issue", externalId: "acme/app#42" },
+      },
       { gates: [{ outcome: "failed", gate: "acme_tests" }] },
     );
     const source = memorySource(historical.events);
     expect((await source.getRun(historical.runId))?.workItem?.labels).toEqual(["parser"]);
+    expect((await source.getRun(historical.runId))?.workItem?.source.type).toBe("github.issue");
     write(
       "benchmarks/acme.yaml",
       suite("acme.benchmark@1", "fail", `source_run_id: ${historical.runId}`),
