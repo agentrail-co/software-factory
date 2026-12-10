@@ -89,7 +89,7 @@
     },
     "apps/web": {
       "name": "@agentrail/web",
-      "version": "0.0.0",
+      "version": "0.2.0",
       "dependencies": {
         "@agentrail/contracts": "workspace:*",
         "@agentrail/ledger": "workspace:*",
@@ -189,7 +189,6 @@
         "@agentrail/directory": "workspace:*",
         "@agentrail/forges": "workspace:*",
         "@agentrail/residency": "workspace:*",
-        "@agentrail/server": "workspace:*",
         "@agentrail/store": "workspace:*",
         "@agentrail/workflow": "workspace:*",
       },
@@ -209,6 +208,7 @@
         "@agentrail/broker": "workspace:*",
         "@agentrail/budgets": "workspace:*",
         "@agentrail/cel": "workspace:*",
+        "@agentrail/change-groups": "workspace:*",
         "@agentrail/config": "workspace:*",
         "@agentrail/context": "workspace:*",
         "@agentrail/contracts": "workspace:*",
@@ -642,6 +642,7 @@
         "@agentrail/approvals": "workspace:*",
         "@agentrail/broker": "workspace:*",
         "@agentrail/budgets": "workspace:*",
+        "@agentrail/change-groups": "workspace:*",
         "@agentrail/config": "workspace:*",
         "@agentrail/context": "workspace:*",
         "@agentrail/contracts": "workspace:*",
