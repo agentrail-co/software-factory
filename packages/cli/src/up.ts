@@ -39,7 +39,7 @@ import {
   prepareAgents,
   WORKFLOW_NODE,
 } from "./up-agents.ts";
-import type { UpArgs } from "./up-args.ts";
+import { localModeError, type UpArgs } from "./up-args.ts";
 import { gatewayBuild } from "./up-docker-gateway.ts";
 import { findFactoryNet } from "./up-git-proxy.ts";
 import { planServeWorkers, type ServeWorkersPlan, showAddress } from "./up-serve-workers.ts";
@@ -161,6 +161,8 @@ export async function startUp(
   args: UpArgs,
   rt: UpRuntime,
 ): Promise<{ ok: true; started: UpStarted } | { ok: false; message: string }> {
+  const localError = localModeError(args);
+  if (localError) return { ok: false, message: localError };
   const owner: Principal = args.owner
     ? { kind: "user", id: args.owner, displayName: args.owner }
     : (rt.owner ?? ownerFromOs());
@@ -181,7 +183,12 @@ export async function startUp(
   // Store.
   let storePath = ":memory:";
   if (!args.demo) {
-    const dir = args.stateDir ? resolve(rt.cwd, args.stateDir) : defaultStateDir(rt.cwd);
+    const base = defaultStateDir(rt.cwd);
+    const dir = args.stateDir
+      ? resolve(rt.cwd, args.stateDir)
+      : args.local
+        ? join(base, "local")
+        : base;
     try {
       prepareStateDir(dir);
     } catch (error) {
@@ -308,7 +315,7 @@ export async function startUp(
           message: `--agents needs a .factory/ directory at or above ${rt.cwd} (factory init writes one)`,
         };
       }
-      if (!args.owner)
+      if (!args.owner && !args.local)
         warn(
           `your actions in the web app are recorded as user:${owner.id}; pass --owner <your GitHub login> so your labels and reviews on GitHub count as the same person`,
         );
