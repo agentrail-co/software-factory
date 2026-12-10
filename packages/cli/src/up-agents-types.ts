@@ -116,6 +116,7 @@ export type AgentsServerOptions = Pick<
   | "context"
   | "wave4"
   | "connections"
+  | "mcpSetup"
   | "push"
   | "link"
   | "mcp"
