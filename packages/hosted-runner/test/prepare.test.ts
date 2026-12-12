@@ -194,8 +194,9 @@ describe("prepare helpers", () => {
           await writeFile(join(cwd, "scratch.txt"), "not in patch");
           return "";
         }
-        expect(program).toBe("docker");
-        expect(args).toContain("none");
+        expect([program, args[0]]).toEqual(["docker", "run"]);
+        const network = args.indexOf("--network");
+        expect(args.slice(network, network + 2)).toEqual(["--network", "none"]);
         expect(cwd).not.toBe(agentDir);
         expect(await readFile(join(cwd, "README.md"), "utf8")).toBe("updated\n");
         expect(await lstat(join(cwd, "scratch.txt")).catch(() => null)).toBeNull();
