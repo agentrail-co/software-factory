@@ -103,11 +103,16 @@ An aborted Factory pass stops polling and may leave the remote execution running
 ordinary polling. An automatic retry within a pass reuses the launch key and resumes
 the known execution. With persistent state (`factory up` or PR mode with `--state-dir`),
 Factory stores the launch key and selected IDs in the state directory's `agentrail/`
-folder before submitting the request. It saves the execution ID as soon as Agentrail
-acknowledges it. A replacement pass for the same PR inputs resumes an interrupted
-execution. If the launch response was lost, a rerun uses the saved request and key
-to recover it. Keep this state available across restarts. Local runs without persistent
-state can only recover within the same process.
+folder before submitting the request. The state directory must support hard links so
+that processes sharing a launch key use the first saved scenario and model. Factory
+stops before launch if it cannot store the request safely.
+
+Factory saves the execution ID as soon as Agentrail acknowledges it. If the write
+fails, the automatic retry tries to save the ID again without another launch. If the
+response was lost or Factory could save neither the ID nor an execution link, a
+replacement pass with the same PR inputs replays the saved request and key. Keep
+this state available across restarts. Local runs without persistent state can only
+recover within the same process.
 
 A new pass that reaches this gate can incur a new charge, including
 a manual rerun of another gate. Agentrail receives the configured job, scenario settings

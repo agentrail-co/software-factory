@@ -2,7 +2,7 @@
  * The verify pipeline end to end against the fake GitHub and a local fixture repository, with the
  * real gate engine and the real (local-isolation) verifier. Docker runs in docker.test.ts.
  */
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { type FactoryEvent, validate } from "@agentrail/contracts";
 import { projectLedger } from "@agentrail/ledger";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -441,6 +441,7 @@ spec:
 async function simulationFixture(
   lostResponses: number,
   evidence?: PullRequestVerifierDeps["evidence"],
+  onFirstLaunch?: (dir: string) => Promise<void>,
 ) {
   const workflowId = "10000000-0000-4000-8000-000000000001";
   const scenarioId = "20000000-0000-4000-8000-000000000002";
@@ -475,7 +476,7 @@ spec:
       async fetch(url, init) {
         switch (url.pathname) {
           case "/v1/workspace":
-            if (keys.length === lostResponses)
+            if (keys.length > 0 && keys.length === lostResponses)
               throw new Error("Recovery must reuse the saved request");
             return Response.json({
               quota: { used: 0, limit: null },
@@ -505,6 +506,7 @@ spec:
             });
           case "/v1/executions":
             keys.push(new Headers(init.headers).get("Idempotency-Key"));
+            if (keys.length === 1) await onFirstLaunch?.(launchDir);
             if (keys.length <= lostResponses) throw new Error("lost launch response");
             return Response.json({ executions: [{ id, scenarioId, agentModelId }], skipped: [] });
           case `/v1/executions/${id}`:
@@ -580,6 +582,43 @@ it("recovers a lost launch acknowledgement across PR passes and retains advisory
     expect(keys).toHaveLength(4);
     expect(keys[3]).not.toBe(keys[2]);
     for (const e of log.events) expect(validate("Event", e).ok).toBe(true);
+  } finally {
+    await gh.close();
+  }
+});
+
+it("recovers the original key if neither attempt can persist the ID or the report", async () => {
+  const sink = memoryEvidenceSink();
+  let offline = false;
+  const { gh, log, verify, target, keys, launchDir, id } = await simulationFixture(
+    0,
+    {
+      async put(input) {
+        if (offline) throw new Error("storage unavailable");
+        return sink.put(input);
+      },
+    },
+    async (dir) => {
+      await rename(dir, `${dir}.saved`);
+      await writeFile(dir, "unavailable");
+      offline = true;
+    },
+  );
+  try {
+    const first = verified(await verify(target, { signal: signal() }));
+    const failed = evidenceRows(log.events, first.artifactHash, first.passId)[0];
+    expect(failed?.metrics?.launch_unconfirmed).toBe(1);
+    expect(failed?.summary).toContain("Cannot save");
+    expect(keys).toHaveLength(1);
+
+    await rm(launchDir);
+    await rename(`${launchDir}.saved`, launchDir);
+    offline = false;
+    const retry = verified(await verify(target, { signal: signal(), rerun: ["signup"] }));
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
+    const row = evidenceRows(log.events, retry.artifactHash, retry.passId)[0];
+    expect(row?.evidence?.[0]?.url).toBe(`https://app.agentrail.co/executions/${id}?attempt=1`);
   } finally {
     await gh.close();
   }

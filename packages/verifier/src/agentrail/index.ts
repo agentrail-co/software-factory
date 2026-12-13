@@ -40,7 +40,12 @@ async function launch(api: CustomerApi, target: Target, key: string) {
   return row.id;
 }
 
-type Run = schema.LaunchRecord & { attempt?: number | null; costUsd?: number; billed?: number };
+type Run = schema.LaunchRecord & {
+  pendingId?: string;
+  attempt?: number | null;
+  costUsd?: number;
+  billed?: number;
+};
 async function observe(
   api: CustomerApi,
   run: Run,
@@ -93,7 +98,8 @@ async function observe(
 }
 
 async function report(ctx: GateContext, run: Run, outcome: GateOutcome): Promise<GateOutcome> {
-  const { id, attempt, costUsd } = run;
+  const { attempt, costUsd } = run;
+  const id = run.id ?? run.pendingId;
   // Gate engine sums the two automatic attempts. Keep total spend in the metrics
   // and only bill any increment since the first observation.
   const delta = costUsd === undefined ? undefined : Math.max(0, costUsd - (run.billed ?? 0));
@@ -102,7 +108,7 @@ async function report(ctx: GateContext, run: Run, outcome: GateOutcome): Promise
     metrics: {
       ...(attempt && { attempt }),
       ...(costUsd !== undefined && { cost_usd: costUsd }),
-      launch_unconfirmed: id ? 0 : 1,
+      launch_unconfirmed: run.id ? 0 : 1,
     },
     ...(delta !== undefined && { costUsd: delta }),
   };
@@ -134,7 +140,9 @@ async function report(ctx: GateContext, run: Run, outcome: GateOutcome): Promise
         costUsd,
       }),
     });
-    return { ...result, evidence: [{ ...evidence, ...(url && { url }) }] };
+    // The pass log can also retain the execution link if the launch record write failed.
+    if (url && result.metrics) result.metrics.launch_unconfirmed = 0;
+    return { ...result, evidence: [{ ...evidence, ...(url && { url, label: url }) }] };
   } catch {
     return {
       ...result,
@@ -199,13 +207,18 @@ export function createAgentrailEvaluator(
         if (!run) {
           const target = await resolveSimulation(api, parsed.plan);
           const intent = { key, passId: launchPass, target, id: null };
-          if (access.launchDir) await saveLaunch(access.launchDir, intent);
-          run = intent;
+          run = access.launchDir ? await saveLaunch(access.launchDir, intent) : intent;
         }
         runs.set(key, run);
         if (!run.id) {
-          run.id = await launch(api, run.target, run.key);
-          if (access.launchDir) await saveLaunch(access.launchDir, run);
+          // Retry a failed ID write from memory without issuing another paid request.
+          run.pendingId ??= await launch(api, run.target, run.key);
+          if (access.launchDir) {
+            const { key, passId, target, pendingId } = run;
+            await saveLaunch(access.launchDir, { key, passId, target, id: pendingId });
+          }
+          run.id = run.pendingId;
+          delete run.pendingId;
         }
         const verdict = await observe(api, run, run.id, parsed.plan.allow_alternate_route === true);
         outcome = { ...verdict, summary: `Agentrail · deployed product · ${verdict.summary}` };

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -85,7 +85,8 @@ function fixture(
           headers: new Headers(init.headers),
           redirect: init.redirect,
         });
-        const r = replies.shift();
+        const reply = replies.shift();
+        const r = typeof reply === "function" ? await reply() : reply;
         if (r === undefined) throw new Error("Unexpected request");
         if (r instanceof Error) throw r;
         return r instanceof Response ? r : Response.json(r);
@@ -316,6 +317,85 @@ describe("Agentrail simulation gate", () => {
       expect(JSON.parse(decode(f.stored[0]?.content ?? "")).passId).toBe("pass-1");
     } finally {
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+  it("keeps the first saved model when another evaluator resolves the same key concurrently", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sf90-rail-"));
+    try {
+      const otherModel = "50000000-0000-4000-8000-000000000005";
+      const first = fixture(
+        [workspace, scenario, workflow, new Error("lost response")],
+        saved,
+        dir,
+      );
+      const late = fixture(
+        [
+          { ...workspace, agentModels: [{ id: otherModel }] },
+          { ...scenario, agentModelIds: [otherModel] },
+          async () => {
+            // Both readers missed the file. The first writer launches before this one saves.
+            await first.run();
+            return workflow;
+          },
+          launch,
+          execution,
+          verdict,
+        ],
+        saved,
+        dir,
+      );
+      const result = await late.run();
+      expect(first.calls[3]?.body).toEqual({
+        scenarioIds: [scenarioId],
+        agentModelIds: [agentModelId],
+      });
+      expect(late.calls[3]?.body).toEqual(first.calls[3]?.body);
+      expect(late.calls[3]?.headers.get("Idempotency-Key")).toBe(
+        first.calls[3]?.headers.get("Idempotency-Key"),
+      );
+      expect(result.result).toBe("pass");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+  it("retries saving the execution ID without another POST when report storage also fails", async () => {
+    const root = await mkdtemp(join(tmpdir(), "sf90-rail-"));
+    const dir = join(root, "launches");
+    const backup = join(root, "saved");
+    try {
+      const f = fixture(
+        [
+          workspace,
+          scenario,
+          workflow,
+          async () => {
+            await rename(dir, backup);
+            await writeFile(dir, "unavailable");
+            return launch;
+          },
+          execution,
+          verdict,
+        ],
+        saved,
+        dir,
+      );
+      f.ctx.evidence = {
+        async put() {
+          throw new Error("storage unavailable");
+        },
+      };
+      const failed = await f.run();
+      expect(failed.summary).toContain("Cannot save");
+      expect(failed.metrics?.launch_unconfirmed).toBe(1);
+      await rm(dir);
+      await rename(backup, dir);
+      expect((await f.run()).metrics?.launch_unconfirmed).toBe(0);
+      expect(f.calls.filter((c) => c.path.endsWith("/executions"))).toHaveLength(1);
+      const resumed = fixture([execution, verdict], saved, dir);
+      expect((await resumed.run()).result).toBe("pass");
+      expect(resumed.calls[0]?.path).toBe(`https://api.agentrail.co/v1/executions/${id}`);
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
   });
   it("resumes an acknowledged execution after restarting with a state directory", async () => {
