@@ -2,6 +2,7 @@
  * The verify pipeline end to end against the fake GitHub and a local fixture repository, with the
  * real gate engine and the real (local-isolation) verifier. Docker runs in docker.test.ts.
  */
+import { readFile, writeFile } from "node:fs/promises";
 import { type FactoryEvent, validate } from "@agentrail/contracts";
 import { projectLedger } from "@agentrail/ledger";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -461,10 +462,11 @@ spec:
   const head = await repo.commit({ "src/app.txt": "two\n" });
   const keys: (string | null)[] = [];
   const interrupt = new AbortController();
+  const launchDir = `${repo.dir}/.git/agentrail`;
   const { gh, log, verify } = await setup([{ number: 7, base, head, labels: LABEL }], {
     agentrail: {
       apiKey: "test-token-agentrail",
-      launchDir: `${repo.dir}/.git/agentrail`,
+      launchDir,
       async fetch(url, init) {
         switch (url.pathname) {
           case "/v1/workspace":
@@ -534,11 +536,23 @@ spec:
       launch_unconfirmed: 1,
     });
     expect(keys).toHaveLength(2);
+    // Both recovery attempts fail before a launch record can be read. Once the
+    // record is restored, the next pass must still replay the first pass's key.
+    const path = `${launchDir}/${keys[0]}.json`;
+    const saved = await readFile(path);
+    await writeFile(path, "{");
+    const blocked = verified(await verify(target, { signal: signal(), rerun: ["signup"] }));
+    const error = evidenceRows(log.events, blocked.artifactHash, blocked.passId)[0];
+    expect(error?.result).toBe("error");
+    expect(error?.summary).toContain("Cannot recover the Agentrail launch record");
+    expect(error?.metrics?.launch_unconfirmed).toBeUndefined();
+    expect(keys).toHaveLength(2);
+    await writeFile(path, saved);
     const out = verified(await verify(target, { signal: signal(), rerun: ["signup"] }));
     expect(out.outcome).toBe("satisfied");
     const rows = evidenceRows(log.events, out.artifactHash, out.passId);
     expect(rows[0]?.result).toBe("fail");
-    expect(rows[0]?.metrics).toEqual({ attempt: 1, cost_usd: 0.15 });
+    expect(rows[0]?.metrics).toEqual({ attempt: 1, cost_usd: 0.15, launch_unconfirmed: 0 });
     expect(rows[0]?.evidence?.[0]?.url).toBe(`https://app.agentrail.co/executions/${id}?attempt=1`);
     expect(skippedReason(await verify(target, { signal: signal() }))).toBe("already_verified");
     expect(keys).toHaveLength(3);

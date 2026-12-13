@@ -157,7 +157,13 @@ function interruptedLaunches(
     for (let i = history.length - 1; i >= 0; i--) {
       const prior = history[i];
       if (!prior || prior.artifactHash !== artifact || prior.key !== key) break;
-      if (prior.completed && prior.results.get(gate.name)?.metrics?.launch_unconfirmed !== 1) break;
+      if (prior.completed) {
+        const metrics = prior.results.get(gate.name)?.metrics;
+        // An acknowledged launch ends recovery. Older results only recorded the attempt.
+        if (metrics?.launch_unconfirmed === 0 || metrics?.attempt !== undefined) break;
+        // A failed record read or a skipped gate tells us nothing about the original launch.
+        if (metrics?.launch_unconfirmed !== 1) continue;
+      }
       resume.set(gate.name, prior.passId);
     }
   }

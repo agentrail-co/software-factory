@@ -102,7 +102,7 @@ async function report(ctx: GateContext, run: Run, outcome: GateOutcome): Promise
     metrics: {
       ...(attempt && { attempt }),
       ...(costUsd !== undefined && { cost_usd: costUsd }),
-      ...(!id && { launch_unconfirmed: 1 }),
+      launch_unconfirmed: id ? 0 : 1,
     },
     ...(delta !== undefined && { costUsd: delta }),
   };
