@@ -60,15 +60,15 @@ async function setup(
   const gh = await fakeGitHub(repo, await Promise.all(prs.map((p) => fakePull(repo, p))));
   const log = memoryVerifyLog("test");
   const warnings: string[] = [];
-  const verify = createPullRequestVerifier({
+  const settings: PullRequestVerifierDeps = {
     github: gh.client(),
     loadConfig: baseConfigLoader(parseFactoryDir),
     log,
     verifier: { isolation: "local" },
     onWarning: (w) => warnings.push(w),
     ...deps,
-  });
-  return { gh, log, verify, warnings };
+  };
+  return { gh, log, verify: createPullRequestVerifier(settings), settings, warnings };
 }
 
 const types = (events: readonly FactoryEvent[]) => events.map((e) => e.type);
@@ -468,7 +468,7 @@ spec:
   const keys: (string | null)[] = [];
   const interrupt = new AbortController();
   const launchDir = `${repo.dir}/.git/agentrail`;
-  const { gh, log, verify } = await setup([{ number: 7, base, head, labels: LABEL }], {
+  const { gh, log, verify, settings } = await setup([{ number: 7, base, head, labels: LABEL }], {
     ...(evidence && { evidence }),
     agentrail: {
       apiKey: "test-token-agentrail",
@@ -538,8 +538,66 @@ spec:
     },
   });
   const target = { repo: SLUG, number: 7, headSha: head };
-  return { gh, log, verify, target, keys, launchDir, id, interrupt };
+  return { gh, log, verify, target, keys, launchDir, id, interrupt, settings };
 }
+
+it("serializes fresh simulation passes from independent clients sharing the PR store", async () => {
+  const { gh, log, target, keys, settings } = await simulationFixture(0);
+  const ready = Promise.withResolvers<void>();
+  let loaded = 0;
+  const client = () =>
+    createPullRequestVerifier({
+      ...settings,
+      // Separate log handles bypass the in-process WeakMap lock.
+      log: { ...log },
+      async loadConfig(change, signal) {
+        const result = await settings.loadConfig(change, signal);
+        if (++loaded === 2) ready.resolve();
+        await ready.promise;
+        return result;
+      },
+    });
+  try {
+    const results = await Promise.all(
+      [client(), client()].map((verify) => verify(target, { signal: signal() })),
+    );
+    expect(keys).toHaveLength(1);
+    expect(types(log.events).filter((t) => t === "gate.pass_started")).toHaveLength(1);
+    expect(
+      results
+        .map((r) => (r.ok && r.value.status === "verified" ? "verified" : skippedReason(r)))
+        .sort(),
+    ).toEqual(["already_verified", "verified"]);
+  } finally {
+    await gh.close();
+  }
+});
+
+it("resumes a linked execution when its ID could not be written to the saved request", async () => {
+  const { gh, log, verify, target, keys, launchDir, id } = await simulationFixture(
+    0,
+    undefined,
+    async (dir) => {
+      await rename(dir, `${dir}.saved`);
+      await writeFile(dir, "unavailable");
+    },
+  );
+  try {
+    const first = verified(await verify(target, { signal: signal() }));
+    const error = evidenceRows(log.events, first.artifactHash, first.passId)[0];
+    expect(error?.evidence?.[0]?.url).toBe(`https://app.agentrail.co/executions/${id}`);
+    expect(error?.metrics?.launch_unconfirmed).toBe(1);
+    await rm(launchDir);
+    await rename(`${launchDir}.saved`, launchDir);
+    const retry = verified(await verify(target, { signal: signal(), rerun: ["signup"] }));
+    expect(keys).toHaveLength(1);
+    const row = evidenceRows(log.events, retry.artifactHash, retry.passId)[0];
+    expect(row?.metrics).toMatchObject({ attempt: 1, launch_unconfirmed: 0 });
+    expect(row?.evidence?.[0]?.url).toBe(`https://app.agentrail.co/executions/${id}?attempt=1`);
+  } finally {
+    await gh.close();
+  }
+});
 
 it("recovers a lost launch acknowledgement across PR passes and retains advisory evidence", async () => {
   const { gh, log, verify, target, keys, launchDir, id, interrupt } = await simulationFixture(2);

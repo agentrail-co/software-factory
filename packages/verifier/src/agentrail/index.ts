@@ -140,8 +140,6 @@ async function report(ctx: GateContext, run: Run, outcome: GateOutcome): Promise
         costUsd,
       }),
     });
-    // The pass log can also retain the execution link if the launch record write failed.
-    if (url && result.metrics) result.metrics.launch_unconfirmed = 0;
     return { ...result, evidence: [{ ...evidence, ...(url && { url, label: url }) }] };
   } catch {
     return {
@@ -153,6 +151,7 @@ async function report(ctx: GateContext, run: Run, outcome: GateOutcome): Promise
 
 export type AgentrailRecovery = {
   origin?: string;
+  executionId?: string;
   /** A hard timeout can hide a launch, or happen before one was even prepared. */
   timedOut: string[];
 };
@@ -203,6 +202,13 @@ export function createAgentrailEvaluator(
             if (run) break;
             run = await readLaunch(access.launchDir, launchKey(ctx, prior));
           }
+        }
+        if (recovery?.executionId && !run?.id) {
+          if (!run)
+            throw new SimulationError(
+              "Cannot resume the linked execution without its saved Agentrail request.",
+            );
+          run.pendingId = recovery.executionId;
         }
         if (!run) {
           const target = await resolveSimulation(api, parsed.plan);
