@@ -15,7 +15,7 @@ CI lives in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml). `bun run 
 | `test-node` | Vitest on Node 24, four shards | always | `node scripts/ci/test-shard.ts node N/4` |
 | `test-bun` | Bun's own runner, three shards | always | `node scripts/ci/test-shard.ts bun N/3` |
 | `web-build` | `apps/web` builds with Vite | always | `bun run web:build` (`cd apps/web && bunx vite build`) |
-| `release-build` | The packaging tests, then build and smoke-test an extracted Linux x64 release archive (host platform for local CI) | always | `bun test scripts/release/packaging.test.ts`, `bun scripts/release/build.ts` and `FACTORY_SMOKE_SKIP_DOCKER=1 bun scripts/release/smoke.ts` |
+| `release-build` | Run packaging and installer tests on Linux and Windows, build Linux x64 and both Windows ZIPs, and smoke-test the extracted x64 archive on each host | always | `bun test scripts/release/packaging.test.ts scripts/release/installer.test.ts`, `bun scripts/release/build.ts` and `FACTORY_SMOKE_SKIP_DOCKER=1 bun scripts/release/smoke.ts` |
 | `license-check` | Every installed dependency has an allowed license | always | `bun run license:check` |
 | `store-postgres` | Store tests against a Postgres service container | hook | `scripts/ci/store-postgres.sh` |
 | `factory-binary` | The compiled `factory` binary runs | hook | `scripts/ci/factory-binary-smoke.sh` |
