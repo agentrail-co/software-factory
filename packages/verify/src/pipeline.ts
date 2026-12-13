@@ -7,6 +7,7 @@
  * the check runs on the forge, so a later verification finishes what an interrupted one left
  * undone before it answers `already_verified` (R1 finding VER-01).
  */
+
 import type {
   Actor,
   EvidenceCard,
@@ -32,6 +33,7 @@ import {
   runGatePass,
 } from "@agentrail/gates";
 import { type GitHubClient, gitPointer, readPullRequest } from "@agentrail/github";
+import { type AgentrailAccess, createAgentrailEvaluator } from "@agentrail/verifier";
 import { buildEvidenceCard, conclusionOf, evidenceRows } from "./card.ts";
 import { cancelCheck, completeCheck, createCheck, listChecks } from "./checks.ts";
 import type { ConfigLoader } from "./config.ts";
@@ -52,6 +54,7 @@ import { resolveVerifyPlan, type VerifyPlan } from "./resolve.ts";
 import { FINAL, type LoggedPass, passIdFor, reusablePass, runStateOf } from "./state.ts";
 
 export type PullRequestVerifierDeps = {
+  agentrail?: AgentrailAccess;
   /** Reads the PR and publishes the check run. Needs `checks: write` to publish. */
   github: GitHubClient;
   /** The forge host in the ids (default "github.com"). */
@@ -419,6 +422,9 @@ export function createPullRequestVerifier(deps: PullRequestVerifierDeps): Verify
       },
       {
         evaluators: buildEvaluators({
+          domains: {
+            extra: [createAgentrailEvaluator(deps.agentrail ?? { apiKey: undefined }, passId)],
+          },
           github: deps.github,
           ...(deps.githubPollMs === undefined ? {} : { githubPollMs: deps.githubPollMs }),
           ...(deps.dedupe ? { dedupe: deps.dedupe } : {}),

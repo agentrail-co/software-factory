@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   baseConfigLoader,
   createPullRequestVerifier,
+  evidenceRows,
   memoryVerifyLog,
   type PullRequestVerifierDeps,
   type VerifyOutcome,
@@ -433,4 +434,111 @@ spec:
       await gh.close();
     }
   });
+});
+
+it("keeps the execution link through PR events and reuses a launch key only on automatic retry", async () => {
+  const workflowId = "10000000-0000-4000-8000-000000000001";
+  const scenarioId = "20000000-0000-4000-8000-000000000002";
+  const agentModelId = "30000000-0000-4000-8000-000000000003";
+  const id = "40000000-0000-4000-8000-000000000004";
+  base = await repo.commit(
+    factoryFiles({
+      ".factory/workflows/verify.pull-request.yaml": `apiVersion: factory/v1beta1
+kind: WorkflowTemplate
+metadata: { name: verify.pull-request, domain: software, version: 1 }
+spec:
+  stages:
+    - { id: verify, kind: gate, gates: [signup] }
+  gates:
+    signup:
+      kind: builtin.agentrail_simulation
+      enforcement: hard_mandatory
+      timeout: 1m
+      with: { target: deployed, scenario_id: ${scenarioId} }
+`,
+    }),
+  );
+  const head = await repo.commit({ "src/app.txt": "two\n" });
+  const keys: (string | null)[] = [];
+  const { gh, log, verify } = await setup([{ number: 7, base, head, labels: LABEL }], {
+    agentrail: {
+      apiKey: "test-token-agentrail",
+      async fetch(url, init) {
+        switch (url.pathname) {
+          case "/v1/workspace":
+            return Response.json({
+              quota: { used: 0, limit: null },
+              products: [],
+              agentModels: [{ id: agentModelId }],
+            });
+          case `/v1/scenarios/${scenarioId}`:
+            return Response.json({
+              id: scenarioId,
+              workflowId,
+              kind: "named",
+              ask: "Sign up",
+              paused: false,
+              persona: null,
+              browser: true,
+              judgeInstructions: null,
+              agentModelIds: [agentModelId],
+            });
+          case `/v1/workflows/${workflowId}`:
+            return Response.json({
+              id: workflowId,
+              ready: true,
+              paused: false,
+              goal: null,
+              productKey: "demo",
+              surface: "web_app",
+            });
+          case "/v1/executions":
+            keys.push(new Headers(init.headers).get("Idempotency-Key"));
+            if (keys.length === 1) return new Response(null, { status: 503 });
+            return Response.json({ executions: [{ id, scenarioId, agentModelId }], skipped: [] });
+          case `/v1/executions/${id}`:
+            return Response.json({
+              id,
+              scenarioId,
+              workflowId,
+              status: "finished",
+              currentAttempt: 1,
+              usage: { costUsd: "0.15" },
+            });
+          case `/v1/executions/${id}/result`:
+            return Response.json({
+              attempt: 1,
+              askType: "job",
+              state: "judged",
+              judgingStatus: "judged",
+              recordComplete: true,
+              runValidity: "valid",
+              recordObservability: "complete",
+              conclusion: { kind: "not_reached", tone: "negative" },
+              sections: [],
+            });
+          default:
+            throw new Error("Unexpected request");
+        }
+      },
+    },
+  });
+  try {
+    const target = { repo: SLUG, number: 7, headSha: head };
+    const out = verified(await verify(target, { signal: signal() }));
+    expect(out.outcome).toBe("failed");
+    const rows = evidenceRows(log.events, out.artifactHash, out.passId);
+    expect(rows[0]?.metrics).toEqual({ attempt: 1, cost_usd: 0.15 });
+    expect(rows[0]?.evidence?.[0]?.url).toBe(`https://app.agentrail.co/executions/${id}?attempt=1`);
+    expect(skippedReason(await verify(target, { signal: signal() }))).toBe("already_verified");
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toMatch(/^[a-f0-9]{64}$/);
+    expect(keys[1]).toBe(keys[0]);
+    verified(await verify(target, { signal: signal(), rerun: ["signup"] }));
+    expect(keys).toHaveLength(3);
+    expect(keys[2]).not.toBe(keys[1]);
+    for (const e of log.events) expect(validate("Event", e).ok).toBe(true);
+  } finally {
+    await gh.close();
+  }
 });
