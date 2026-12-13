@@ -10,6 +10,7 @@ import {
   baseConfigLoader,
   createPullRequestVerifier,
   evidenceRows,
+  memoryEvidenceSink,
   memoryVerifyLog,
   type PullRequestVerifierDeps,
   type VerifyOutcome,
@@ -437,7 +438,10 @@ spec:
   });
 });
 
-it("recovers a lost launch acknowledgement across PR passes and retains advisory evidence", async () => {
+async function simulationFixture(
+  lostResponses: number,
+  evidence?: PullRequestVerifierDeps["evidence"],
+) {
   const workflowId = "10000000-0000-4000-8000-000000000001";
   const scenarioId = "20000000-0000-4000-8000-000000000002";
   const agentModelId = "30000000-0000-4000-8000-000000000003";
@@ -454,7 +458,7 @@ spec:
     signup:
       kind: builtin.agentrail_simulation
       enforcement: advisory
-      timeout: 1m
+      timeout: 1s
       with: { target: deployed, scenario_id: ${scenarioId} }
 `,
     }),
@@ -464,13 +468,15 @@ spec:
   const interrupt = new AbortController();
   const launchDir = `${repo.dir}/.git/agentrail`;
   const { gh, log, verify } = await setup([{ number: 7, base, head, labels: LABEL }], {
+    ...(evidence && { evidence }),
     agentrail: {
       apiKey: "test-token-agentrail",
       launchDir,
       async fetch(url, init) {
         switch (url.pathname) {
           case "/v1/workspace":
-            if (keys.length === 2) throw new Error("Recovery must reuse the saved request");
+            if (keys.length === lostResponses)
+              throw new Error("Recovery must reuse the saved request");
             return Response.json({
               quota: { used: 0, limit: null },
               products: [],
@@ -499,7 +505,7 @@ spec:
             });
           case "/v1/executions":
             keys.push(new Headers(init.headers).get("Idempotency-Key"));
-            if (keys.length <= 2) throw new Error("lost launch response");
+            if (keys.length <= lostResponses) throw new Error("lost launch response");
             return Response.json({ executions: [{ id, scenarioId, agentModelId }], skipped: [] });
           case `/v1/executions/${id}`:
             if (keys.length === 4 && !interrupt.signal.aborted) interrupt.abort();
@@ -529,8 +535,13 @@ spec:
       },
     },
   });
+  const target = { repo: SLUG, number: 7, headSha: head };
+  return { gh, log, verify, target, keys, launchDir, id, interrupt };
+}
+
+it("recovers a lost launch acknowledgement across PR passes and retains advisory evidence", async () => {
+  const { gh, log, verify, target, keys, launchDir, id, interrupt } = await simulationFixture(2);
   try {
-    const target = { repo: SLUG, number: 7, headSha: head };
     const first = verified(await verify(target, { signal: signal() }));
     expect(evidenceRows(log.events, first.artifactHash, first.passId)[0]?.metrics).toMatchObject({
       launch_unconfirmed: 1,
@@ -570,6 +581,35 @@ spec:
     expect(keys[3]).not.toBe(keys[2]);
     for (const e of log.events) expect(validate("Event", e).ok).toBe(true);
   } finally {
+    await gh.close();
+  }
+});
+
+it("replays the saved launch when the gate times out writing evidence of a lost acknowledgement", async () => {
+  const sink = memoryEvidenceSink();
+  const blocked = Promise.withResolvers<void>();
+  const { gh, log, verify, target, keys, id } = await simulationFixture(1, {
+    async put(input) {
+      await blocked.promise;
+      return sink.put(input);
+    },
+  });
+  try {
+    const first = verified(await verify(target, { signal: signal() }));
+    blocked.resolve();
+    const timeout = evidenceRows(log.events, first.artifactHash, first.passId)[0];
+    expect(timeout?.result).toBe("fail");
+    expect(timeout?.summary).toContain("Timed out");
+    expect(timeout?.metrics).toBeUndefined();
+    expect(keys).toHaveLength(1);
+
+    const retried = verified(await verify(target, { signal: signal(), rerun: ["signup"] }));
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
+    const row = evidenceRows(log.events, retried.artifactHash, retried.passId)[0];
+    expect(row?.evidence?.[0]?.url).toBe(`https://app.agentrail.co/executions/${id}?attempt=1`);
+  } finally {
+    blocked.resolve();
     await gh.close();
   }
 });

@@ -56,7 +56,12 @@ const verdict = {
   sections: [],
 };
 const saved = { scenario_id: scenarioId };
-function fixture(replies: unknown[], options: Record<string, unknown> = saved, launchDir?: string) {
+function fixture(
+  replies: unknown[],
+  options: Record<string, unknown> = saved,
+  launchDir?: string,
+  timedOut: string[] = [],
+) {
   const { stored, evidence } = evidenceRecorder();
   const ctx = gateContext(
     { kind: SIMULATION_KIND, enforcement: "advisory", with: { target: "deployed", ...options } },
@@ -87,6 +92,7 @@ function fixture(replies: unknown[], options: Record<string, unknown> = saved, l
       },
     },
     "pass-1",
+    timedOut.length ? new Map([[ctx.gate.name, { timedOut }]]) : undefined,
   );
   return { calls, stored, ctx, run: () => evaluator.evaluate(ctx) };
 }
@@ -300,6 +306,16 @@ describe("Agentrail simulation gate", () => {
       f.ctx.gate.spec.enforcement = enforcement;
       expect((await f.run()).summary).toContain("advisory or shadow");
       expect(f.calls).toHaveLength(0);
+    }
+  });
+  it("starts a fresh launch if the timed-out pass never saved an intent", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sf90-rail-"));
+    try {
+      const f = fixture([...savedSteps, verdict], saved, dir, ["before-launch"]);
+      expect((await f.run()).result).toBe("pass");
+      expect(JSON.parse(decode(f.stored[0]?.content ?? "")).passId).toBe("pass-1");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   });
   it("resumes an acknowledged execution after restarting with a state directory", async () => {

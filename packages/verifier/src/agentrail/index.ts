@@ -143,11 +143,26 @@ async function report(ctx: GateContext, run: Run, outcome: GateOutcome): Promise
   }
 }
 
+export type AgentrailRecovery = {
+  origin?: string;
+  /** A hard timeout can hide a launch, or happen before one was even prepared. */
+  timedOut: string[];
+};
+
+function launchKey(ctx: GateContext, passId: string) {
+  return digestOfSync({
+    passId,
+    artifact: ctx.change.artifactHash,
+    gate: ctx.gate.name,
+    definition: ctx.gate.definitionDigest,
+  }).replace(/^sha256:/, "");
+}
+
 /** Instantiate once per Factory pass. An engine retry resumes the same paid execution. */
 export function createAgentrailEvaluator(
   access: AgentrailAccess,
   passId: string,
-  resume?: ReadonlyMap<string, string>,
+  resume?: ReadonlyMap<string, AgentrailRecovery>,
 ): CacheAwareEvaluator {
   const runs = new Map<string, Run>();
   return {
@@ -166,19 +181,21 @@ export function createAgentrailEvaluator(
           result: "error",
           summary: "Set AGENTRAIL_API_KEY on the Factory coordinator to run simulations.",
         };
-      const launchPass = resume?.get(ctx.gate.name) ?? passId;
-      const key = digestOfSync({
-        passId: launchPass,
-        artifact: ctx.change.artifactHash,
-        gate: ctx.gate.name,
-        definition: ctx.gate.definitionDigest,
-      }).replace(/^sha256:/, "");
+      const recovery = resume?.get(ctx.gate.name);
+      const launchPass = recovery?.origin ?? passId;
+      const key = launchKey(ctx, launchPass);
       const deadline = AbortSignal.timeout(pollingBudgetMs(ctx.gate.timeoutMs));
       const api = customerApi(access, AbortSignal.any([ctx.signal, deadline]));
       let run = runs.get(key);
       let outcome: GateOutcome;
       try {
-        if (!run && access.launchDir) run = await readLaunch(access.launchDir, key);
+        if (!run && access.launchDir) {
+          run = await readLaunch(access.launchDir, key);
+          for (const prior of recovery?.timedOut ?? []) {
+            if (run) break;
+            run = await readLaunch(access.launchDir, launchKey(ctx, prior));
+          }
+        }
         if (!run) {
           const target = await resolveSimulation(api, parsed.plan);
           const intent = { key, passId: launchPass, target, id: null };
@@ -187,7 +204,7 @@ export function createAgentrailEvaluator(
         }
         runs.set(key, run);
         if (!run.id) {
-          run.id = await launch(api, run.target, key);
+          run.id = await launch(api, run.target, run.key);
           if (access.launchDir) await saveLaunch(access.launchDir, run);
         }
         const verdict = await observe(api, run, run.id, parsed.plan.allow_alternate_route === true);

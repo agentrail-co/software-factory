@@ -35,6 +35,7 @@ import {
 import { type GitHubClient, gitPointer, readPullRequest } from "@agentrail/github";
 import {
   type AgentrailAccess,
+  type AgentrailRecovery,
   createAgentrailEvaluator,
   SIMULATION_KIND,
 } from "@agentrail/verifier";
@@ -151,21 +152,28 @@ function interruptedLaunches(
   artifact: string,
   key: string,
 ) {
-  const resume = new Map<string, string>();
+  const resume = new Map<string, AgentrailRecovery>();
   for (const gate of plan.gates) {
     if (gate.spec.kind !== SIMULATION_KIND) continue;
+    const recovery: AgentrailRecovery = { timedOut: [] };
     for (let i = history.length - 1; i >= 0; i--) {
       const prior = history[i];
       if (!prior || prior.artifactHash !== artifact || prior.key !== key) break;
       if (prior.completed) {
-        const metrics = prior.results.get(gate.name)?.metrics;
+        const result = prior.results.get(gate.name);
+        const metrics = result?.metrics;
         // An acknowledged launch ends recovery. Older results only recorded the attempt.
         if (metrics?.launch_unconfirmed === 0 || metrics?.attempt !== undefined) break;
-        // A failed record read or a skipped gate tells us nothing about the original launch.
-        if (metrics?.launch_unconfirmed !== 1) continue;
+        if (metrics?.launch_unconfirmed !== 1) {
+          // The engine records a hard timeout as a failure without evaluator metrics.
+          // Only a saved intent can establish that this pass reached launch.
+          if (result?.result === "fail") recovery.timedOut.push(prior.passId);
+          continue;
+        }
       }
-      resume.set(gate.name, prior.passId);
+      recovery.origin = prior.passId;
     }
+    if (recovery.origin || recovery.timedOut.length) resume.set(gate.name, recovery);
   }
   return resume;
 }
