@@ -114,7 +114,11 @@ export function muslTarget(arch: string = process.arch): "linux-x64-musl" | "lin
 /** Archive member paths without trailing slashes, for `.tar.gz` and `.zip` alike. */
 export function archiveListing(archive: string): string[] {
   if (archive.endsWith(".zip")) return readZip(archive).map((entry) => entry.name);
-  return execFileSync("tar", ["-tzf", basename(archive)], {
+  // GNU tar escapes UTF-8 bytes as octal in the C locale, including on Git for Windows.
+  // bsdtar does not support --quoting-style.
+  const gnu = execFileSync("tar", ["--version"], { encoding: "utf8" }).includes("GNU tar");
+  const flags = gnu ? ["--quoting-style=literal"] : [];
+  return execFileSync("tar", [...flags, "-tzf", basename(archive)], {
     cwd: dirname(archive),
     encoding: "utf8",
   })
