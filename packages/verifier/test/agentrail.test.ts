@@ -1,4 +1,8 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { pollingBudgetMs, retryDelayMs } from "../src/agentrail/client.ts";
 import { createAgentrailEvaluator, SIMULATION_KIND, simulationPlan } from "../src/index.ts";
 import { decode, evidenceRecorder, gateContext } from "./harness.ts";
 
@@ -52,7 +56,7 @@ const verdict = {
   sections: [],
 };
 const saved = { scenario_id: scenarioId };
-function fixture(replies: unknown[], options: Record<string, unknown> = saved) {
+function fixture(replies: unknown[], options: Record<string, unknown> = saved, launchDir?: string) {
   const { stored, evidence } = evidenceRecorder();
   const ctx = gateContext(
     { kind: SIMULATION_KIND, enforcement: "advisory", with: { target: "deployed", ...options } },
@@ -68,6 +72,7 @@ function fixture(replies: unknown[], options: Record<string, unknown> = saved) {
     {
       apiKey: "test-token-agentrail",
       pollMs: 0,
+      ...(launchDir && { launchDir }),
       async fetch(url, init) {
         calls.push({
           path: url.href,
@@ -181,9 +186,13 @@ describe("Agentrail simulation gate", () => {
       },
     ]);
     const error = await f.run();
-    expect(error.result).toBe("error");
+    expect(error).toMatchObject({
+      result: "error",
+      costUsd: 0.0123,
+      metrics: { cost_usd: 0.0123 },
+    });
     const final = await f.run();
-    expect(final.result).toBe("fail");
+    expect(final).toMatchObject({ result: "fail", costUsd: 0, metrics: { cost_usd: 0.0123 } });
     expect(final.findings?.[0]?.message).toContain("HTTP 502");
     expect(JSON.stringify([error, final, f.stored])).not.toContain("test-token-private");
     expect(f.calls.filter((c) => c.body)).toHaveLength(1);
@@ -263,7 +272,6 @@ describe("Agentrail simulation gate", () => {
     invalid: [{}],
     paused: [workspace, { ...scenario, paused: true }],
     skipped: [workspace, scenario, workflow, { ...launch, skipped: [{}] }],
-    mismatched: [workspace, scenario, workflow, launch, { ...execution, scenarioId: id }],
     attempt: [...savedSteps, { ...verdict, attempt: 1 }],
   }))
     it(`rejects ${name} responses`, async () => {
@@ -271,6 +279,100 @@ describe("Agentrail simulation gate", () => {
       expect(r.result).toBe("error");
       expect(JSON.stringify(r)).not.toContain("test-token-private");
     });
+  it("rejects a mismatched scenario before reading any verdict", async () => {
+    const f = fixture([
+      workspace,
+      scenario,
+      workflow,
+      launch,
+      { ...execution, scenarioId: id },
+      verdict,
+    ]);
+    expect(await f.run()).toMatchObject({
+      result: "error",
+      summary: "Agentrail execution did not match the requested workflow and scenario.",
+    });
+    expect(f.calls.some((c) => c.path.includes("/result"))).toBe(false);
+  });
+  it("rejects mandatory deployed checks before contacting Agentrail", async () => {
+    for (const enforcement of ["hard_mandatory", "soft_mandatory"] as const) {
+      const f = fixture([...savedSteps, verdict]);
+      f.ctx.gate.spec.enforcement = enforcement;
+      expect((await f.run()).summary).toContain("advisory or shadow");
+      expect(f.calls).toHaveLength(0);
+    }
+  });
+  it("resumes an acknowledged execution after restarting with a state directory", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sf90-rail-"));
+    try {
+      const first = fixture([...savedSteps, new Error("offline")], saved, dir);
+      expect((await first.run()).result).toBe("error");
+      const resumed = fixture([execution, verdict], saved, dir);
+      expect((await resumed.run()).result).toBe("pass");
+      expect(resumed.calls.map((c) => c.path)).toEqual([
+        `https://api.agentrail.co/v1/executions/${id}`,
+        `https://api.agentrail.co/v1/executions/${id}/result?attempt=2`,
+      ]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+  it("retains known spend once even when both verdict reads and report writes fail", async () => {
+    const f = fixture([...savedSteps, new Error("offline"), execution, new Error("offline")]);
+    f.ctx.evidence = {
+      async put() {
+        throw new Error("test-token-private");
+      },
+    };
+    const first = await f.run();
+    const last = await f.run();
+    expect(first.costUsd).toBe(0.0123);
+    expect(last.costUsd).toBe(0);
+    for (const r of [first, last]) {
+      expect(r.result).toBe("error");
+      expect(r.metrics?.cost_usd).toBe(0.0123);
+      expect(r.evidence).toBeUndefined();
+      expect(r.summary).toContain("could not store");
+      expect(JSON.stringify(r)).not.toContain("test-token-private");
+    }
+  });
+  it("keeps an inconclusive result if the deadline expires and evidence storage fails", async () => {
+    const f = fixture([
+      ...savedSteps,
+      new Response(null, { status: 429, headers: { "Retry-After": "30" } }),
+    ]);
+    f.ctx.gate.timeoutMs = 200;
+    f.ctx.evidence = {
+      async put() {
+        throw new Error("private detail");
+      },
+    };
+    const result = await f.run();
+    expect(result).toMatchObject({ result: "inconclusive", costUsd: 0.0123 });
+    expect(result.summary).toContain("deadline");
+    expect(result.summary).toContain("could not store");
+    expect(result.evidence).toBeUndefined();
+  });
+  it("uses the engine timer ceiling before reserving time for reporting", () => {
+    expect(pollingBudgetMs(30 * 86400000)).toBe(2147483647 - 1000);
+    expect(pollingBudgetMs(30000)).toBe(29000);
+    expect(pollingBudgetMs(1000)).toBe(900);
+  });
+  it("honors Retry-After delay seconds, HTTP dates and timer bounds", async () => {
+    const now = Date.UTC(2026, 0, 1);
+    expect(retryDelayMs("0")).toBe(0);
+    expect(retryDelayMs("60")).toBe(60000);
+    expect(retryDelayMs(new Date(now + 60000).toUTCString(), now)).toBe(60000);
+    expect(retryDelayMs(new Date(now - 60000).toUTCString(), now)).toBe(0);
+    expect(retryDelayMs("9999999999")).toBe(2147483647);
+    for (const value of [null, "", "-1", "bad"]) expect(retryDelayMs(value)).toBe(5000);
+    const f = fixture([
+      new Response(null, { status: 429, headers: { "Retry-After": "0" } }),
+      ...savedSteps,
+      verdict,
+    ]);
+    expect((await f.run()).result).toBe("pass");
+  });
   it("never sends an unconfigured or cancelled request", async () => {
     const f = fixture([]);
     expect(

@@ -1,5 +1,17 @@
-import { type CacheAwareEvaluator, digestOfSync, type GateOutcome } from "@agentrail/gates";
-import { type AgentrailAccess, type CustomerApi, customerApi, SimulationError } from "./client.ts";
+import {
+  type CacheAwareEvaluator,
+  digestOfSync,
+  type GateContext,
+  type GateOutcome,
+} from "@agentrail/gates";
+import {
+  type AgentrailAccess,
+  type CustomerApi,
+  customerApi,
+  pollingBudgetMs,
+  SimulationError,
+} from "./client.ts";
+import { readLaunch, saveLaunch } from "./launch-record.ts";
 import { resolveSimulation } from "./resolve.ts";
 import * as schema from "./schemas.ts";
 import { summarize } from "./verdict.ts";
@@ -28,7 +40,14 @@ async function launch(api: CustomerApi, target: Target, key: string) {
   return row.id;
 }
 
-async function observe(api: CustomerApi, target: Target, id: string, alternate: boolean) {
+type Run = schema.LaunchRecord & { attempt?: number | null; costUsd?: number; billed?: number };
+async function observe(
+  api: CustomerApi,
+  run: Run,
+  id: string,
+  alternate: boolean,
+): Promise<GateOutcome> {
+  const { target } = run;
   for (;;) {
     const row = await api.request(`executions/${id}`, schema.execution);
     if (
@@ -39,19 +58,20 @@ async function observe(api: CustomerApi, target: Target, id: string, alternate: 
       throw new SimulationError(
         "Agentrail execution did not match the requested workflow and scenario.",
       );
+    const cost = Number(row.usage.costUsd);
+    if (row.usage.costUsd && Number.isFinite(cost) && cost >= 0) run.costUsd = cost;
+    run.attempt = row.currentAttempt;
     if (row.status === "waiting" || row.status === "running") {
       await api.wait();
       continue;
     }
     const attempt = row.currentAttempt;
-    const cost = Number(row.usage.costUsd);
-    const usage = row.usage.costUsd && Number.isFinite(cost) && cost >= 0 ? { costUsd: cost } : {};
     if (row.status !== "finished" || !attempt) {
       const outcome: GateOutcome =
         row.status === "couldnt_start" || row.status === "failed"
           ? { result: "error", summary: "The simulation could not run to completion." }
           : { result: "inconclusive", summary: "The simulation ended without a finished attempt." };
-      return { attempt, outcome, usage };
+      return outcome;
     }
     for (;;) {
       const v: schema.Verdict = await api.request(
@@ -67,8 +87,59 @@ async function observe(api: CustomerApi, target: Target, id: string, alternate: 
         await api.wait();
         continue;
       }
-      return { attempt, outcome: summarize(v, alternate), usage };
+      return summarize(v, alternate);
     }
+  }
+}
+
+async function report(ctx: GateContext, run: Run, outcome: GateOutcome): Promise<GateOutcome> {
+  const { id, attempt, costUsd } = run;
+  // Gate engine sums the two automatic attempts. Keep total spend in the metrics
+  // and only bill any increment since the first observation.
+  const delta = costUsd === undefined ? undefined : Math.max(0, costUsd - (run.billed ?? 0));
+  const result: GateOutcome = {
+    ...outcome,
+    metrics: {
+      ...(attempt && { attempt }),
+      ...(costUsd !== undefined && { cost_usd: costUsd }),
+      ...(!id && { launch_unconfirmed: 1 }),
+    },
+    ...(delta !== undefined && { costUsd: delta }),
+  };
+  if (costUsd !== undefined) run.billed = Math.max(run.billed ?? 0, costUsd);
+  if (ctx.signal.aborted) return result;
+  const url = id ? executionUrl(id, attempt ?? null) : undefined;
+  const detail = [
+    id && `Execution ${id}`,
+    attempt && `Attempt ${attempt}`,
+    costUsd !== undefined && `Cost $${costUsd}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  if (detail) result.detail = detail;
+  try {
+    const evidence = await ctx.evidence.put({
+      kind: "report",
+      mediaType: "application/json",
+      label: url ?? "Agentrail launch",
+      content: JSON.stringify({
+        target: "deployed",
+        artifactHash: ctx.change.artifactHash,
+        passId: run.passId,
+        launchKey: run.key,
+        ...run.target,
+        executionId: id,
+        attempt,
+        ...outcome,
+        costUsd,
+      }),
+    });
+    return { ...result, evidence: [{ ...evidence, ...(url && { url }) }] };
+  } catch {
+    return {
+      ...result,
+      summary: `${result.summary} Factory could not store the Agentrail report.`,
+    };
   }
 }
 
@@ -76,95 +147,60 @@ async function observe(api: CustomerApi, target: Target, id: string, alternate: 
 export function createAgentrailEvaluator(
   access: AgentrailAccess,
   passId: string,
+  resume?: ReadonlyMap<string, string>,
 ): CacheAwareEvaluator {
-  const runs = new Map<string, { target: Target; id?: string; charged?: boolean }>();
+  const runs = new Map<string, Run>();
   return {
     kinds: [schema.SIMULATION_KIND],
     tier: "external",
     cache: "never",
     async evaluate(ctx) {
       const spec = ctx.gate.spec;
-      const parsed = schema.simulationPlan("with" in spec ? spec.with : undefined);
+      const parsed = schema.simulationPlan(
+        "with" in spec ? spec.with : undefined,
+        spec.enforcement,
+      );
       if (!parsed.ok) return { result: "error", summary: parsed.error };
       if (!access.apiKey?.trim())
         return {
           result: "error",
           summary: "Set AGENTRAIL_API_KEY on the Factory coordinator to run simulations.",
         };
+      const launchPass = resume?.get(ctx.gate.name) ?? passId;
       const key = digestOfSync({
-        passId,
+        passId: launchPass,
         artifact: ctx.change.artifactHash,
         gate: ctx.gate.name,
         definition: ctx.gate.definitionDigest,
       }).replace(/^sha256:/, "");
-      // Leave time to report an inconclusive result before the engine's hard deadline.
-      const deadline = AbortSignal.timeout(
-        Math.max(1, ctx.gate.timeoutMs - Math.min(1000, Math.floor(ctx.gate.timeoutMs / 10))),
-      );
+      const deadline = AbortSignal.timeout(pollingBudgetMs(ctx.gate.timeoutMs));
       const api = customerApi(access, AbortSignal.any([ctx.signal, deadline]));
+      let run = runs.get(key);
+      let outcome: GateOutcome;
       try {
-        const run = runs.get(key) ?? { target: await resolveSimulation(api, parsed.plan) };
+        if (!run && access.launchDir) run = await readLaunch(access.launchDir, key);
+        if (!run) {
+          const target = await resolveSimulation(api, parsed.plan);
+          const intent = { key, passId: launchPass, target, id: null };
+          if (access.launchDir) await saveLaunch(access.launchDir, intent);
+          run = intent;
+        }
         runs.set(key, run);
-        run.id ??= await launch(api, run.target, key);
-        const { attempt, outcome, usage } = await observe(
-          api,
-          run.target,
-          run.id,
-          parsed.plan.allow_alternate_route === true,
-        );
-        const url = executionUrl(run.id, attempt);
-        const report = await ctx.evidence.put({
-          kind: "report",
-          mediaType: "application/json",
-          label: url,
-          content: JSON.stringify({
-            target: "deployed",
-            artifactHash: ctx.change.artifactHash,
-            ...run.target,
-            executionId: run.id,
-            attempt,
-            ...outcome,
-            ...usage,
-          }),
-        });
-        const detail = [
-          `Execution ${run.id}`,
-          attempt && `Attempt ${attempt}`,
-          usage.costUsd !== undefined && `Cost $${usage.costUsd}`,
-        ]
-          .filter(Boolean)
-          .join("\n");
-        const bill = run.charged ? {} : usage;
-        if (usage.costUsd !== undefined) run.charged = true;
-        return {
-          ...outcome,
-          summary: `Agentrail · deployed product · ${outcome.summary}`,
-          detail,
-          metrics: {
-            ...(attempt && { attempt }),
-            ...(usage.costUsd !== undefined && { cost_usd: usage.costUsd }),
-          },
-          ...bill,
-          evidence: [{ ...report, url }],
-        };
+        if (!run.id) {
+          run.id = await launch(api, run.target, key);
+          if (access.launchDir) await saveLaunch(access.launchDir, run);
+        }
+        const verdict = await observe(api, run, run.id, parsed.plan.allow_alternate_route === true);
+        outcome = { ...verdict, summary: `Agentrail · deployed product · ${verdict.summary}` };
       } catch (error) {
-        const id = runs.get(key)?.id;
         const summary = deadline.aborted
           ? "Agentrail did not finish before the gate deadline."
           : error instanceof SimulationError
             ? error.message
             : "Unable to retrieve the Agentrail simulation. Check connectivity.";
-        const result = deadline.aborted ? ("inconclusive" as const) : ("error" as const);
-        if (!id || ctx.signal.aborted) return { result, summary };
-        const url = executionUrl(id, null);
-        const report = await ctx.evidence.put({
-          kind: "report",
-          mediaType: "application/json",
-          label: url,
-          content: JSON.stringify({ executionId: id, result, summary }),
-        });
-        return { result, summary, evidence: [{ ...report, url }] };
+        outcome = { result: deadline.aborted ? "inconclusive" : "error", summary };
       }
+      return run ? report(ctx, run, outcome) : outcome;
     },
   };
 }

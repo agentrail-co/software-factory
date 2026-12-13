@@ -8,8 +8,9 @@ inspect the full trace, refine the scenario or compare other models.
 
 **Scope** — The Agentrail Customer API runs against the product configured in your
 workspace. A result recorded on a Factory change describes the deployed product.
-It cannot establish whether an unshipped PR fixes the issue. Keep this gate advisory
-for pre-merge checks and continue testing the candidate in the verifier sandbox.
+It cannot establish whether an unshipped PR fixes the issue. Factory accepts only `advisory` or
+`shadow` enforcement for this target. Use a separate mandatory gate to test the
+candidate in the verifier sandbox.
 
 ## Try the UI offline
 
@@ -100,7 +101,15 @@ An aborted Factory pass stops polling and may leave the remote execution running
 
 **Usage** — Live passes use workspace quota. Factory reuses a completed PR pass on
 ordinary polling. An automatic retry within a pass reuses the launch key and resumes
-the known execution. A new pass that reaches this gate can incur a new charge, including
+the known execution. With persistent state (`factory up` or PR mode with `--state-dir`),
+Factory stores the launch key and selected IDs in the state directory's `agentrail/`
+folder before submitting the request. It saves the execution ID as soon as Agentrail
+acknowledges it. A replacement pass for the same PR inputs resumes an interrupted
+execution. If the launch response was lost, a rerun uses the saved request and key
+to recover it. Keep this state available across restarts. Local runs without persistent
+state can only recover within the same process.
+
+A new pass that reaches this gate can incur a new charge, including
 a manual rerun of another gate. Agentrail receives the configured job, scenario settings
 and identifiers. Factory does not include the PR diff or checkout in the launch request.
 The local report excludes raw transcripts and free-form judge output.

@@ -478,7 +478,10 @@ export async function gateRun(args: GateRunArgs, rt: GateRuntime): Promise<numbe
     // The pass behind the card: the new one, or the earlier one an already verified head reuses.
     let shown: Extract<VerifyOutcome, { status: "verified" }> | undefined;
     const verify = createPullRequestVerifier({
-      agentrail: agentrailAccess(rt),
+      agentrail: {
+        ...agentrailAccess(rt),
+        ...(stateDir && { launchDir: join(stateDir, "agentrail") }),
+      },
       github,
       host,
       loadConfig: baseConfigLoader((dir) => loadFactoryConfig(dir), {

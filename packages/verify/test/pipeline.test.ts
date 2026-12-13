@@ -436,7 +436,7 @@ spec:
   });
 });
 
-it("keeps the execution link through PR events and reuses a launch key only on automatic retry", async () => {
+it("recovers a lost launch acknowledgement across PR passes and retains advisory evidence", async () => {
   const workflowId = "10000000-0000-4000-8000-000000000001";
   const scenarioId = "20000000-0000-4000-8000-000000000002";
   const agentModelId = "30000000-0000-4000-8000-000000000003";
@@ -452,7 +452,7 @@ spec:
   gates:
     signup:
       kind: builtin.agentrail_simulation
-      enforcement: hard_mandatory
+      enforcement: advisory
       timeout: 1m
       with: { target: deployed, scenario_id: ${scenarioId} }
 `,
@@ -460,12 +460,15 @@ spec:
   );
   const head = await repo.commit({ "src/app.txt": "two\n" });
   const keys: (string | null)[] = [];
+  const interrupt = new AbortController();
   const { gh, log, verify } = await setup([{ number: 7, base, head, labels: LABEL }], {
     agentrail: {
       apiKey: "test-token-agentrail",
+      launchDir: `${repo.dir}/.git/agentrail`,
       async fetch(url, init) {
         switch (url.pathname) {
           case "/v1/workspace":
+            if (keys.length === 2) throw new Error("Recovery must reuse the saved request");
             return Response.json({
               quota: { used: 0, limit: null },
               products: [],
@@ -494,9 +497,10 @@ spec:
             });
           case "/v1/executions":
             keys.push(new Headers(init.headers).get("Idempotency-Key"));
-            if (keys.length === 1) return new Response(null, { status: 503 });
+            if (keys.length <= 2) throw new Error("lost launch response");
             return Response.json({ executions: [{ id, scenarioId, agentModelId }], skipped: [] });
           case `/v1/executions/${id}`:
+            if (keys.length === 4 && !interrupt.signal.aborted) interrupt.abort();
             return Response.json({
               id,
               scenarioId,
@@ -525,18 +529,31 @@ spec:
   });
   try {
     const target = { repo: SLUG, number: 7, headSha: head };
-    const out = verified(await verify(target, { signal: signal() }));
-    expect(out.outcome).toBe("failed");
+    const first = verified(await verify(target, { signal: signal() }));
+    expect(evidenceRows(log.events, first.artifactHash, first.passId)[0]?.metrics).toMatchObject({
+      launch_unconfirmed: 1,
+    });
+    expect(keys).toHaveLength(2);
+    const out = verified(await verify(target, { signal: signal(), rerun: ["signup"] }));
+    expect(out.outcome).toBe("satisfied");
     const rows = evidenceRows(log.events, out.artifactHash, out.passId);
+    expect(rows[0]?.result).toBe("fail");
     expect(rows[0]?.metrics).toEqual({ attempt: 1, cost_usd: 0.15 });
     expect(rows[0]?.evidence?.[0]?.url).toBe(`https://app.agentrail.co/executions/${id}?attempt=1`);
     expect(skippedReason(await verify(target, { signal: signal() }))).toBe("already_verified");
-    expect(keys).toHaveLength(2);
+    expect(keys).toHaveLength(3);
+    expect(keys[2]).toBe(keys[0]);
     expect(keys[0]).toMatch(/^[a-f0-9]{64}$/);
     expect(keys[1]).toBe(keys[0]);
-    verified(await verify(target, { signal: signal(), rerun: ["signup"] }));
-    expect(keys).toHaveLength(3);
-    expect(keys[2]).not.toBe(keys[1]);
+    // Interrupt an explicit re-run after its launch has been acknowledged.
+    // Ordinary polling must complete that execution instead of reusing the previous card.
+    expect((await verify(target, { signal: interrupt.signal, rerun: ["signup"] })).ok).toBe(false);
+    const recovered = verified(await verify(target, { signal: signal() }));
+    expect(
+      evidenceRows(log.events, recovered.artifactHash, recovered.passId)[0]?.evidence?.[0]?.url,
+    ).toBe(`https://app.agentrail.co/executions/${id}?attempt=1`);
+    expect(keys).toHaveLength(4);
+    expect(keys[3]).not.toBe(keys[2]);
     for (const e of log.events) expect(validate("Event", e).ok).toBe(true);
   } finally {
     await gh.close();

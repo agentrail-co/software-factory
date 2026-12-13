@@ -33,7 +33,11 @@ import {
   runGatePass,
 } from "@agentrail/gates";
 import { type GitHubClient, gitPointer, readPullRequest } from "@agentrail/github";
-import { type AgentrailAccess, createAgentrailEvaluator } from "@agentrail/verifier";
+import {
+  type AgentrailAccess,
+  createAgentrailEvaluator,
+  SIMULATION_KIND,
+} from "@agentrail/verifier";
 import { buildEvidenceCard, conclusionOf, evidenceRows } from "./card.ts";
 import { cancelCheck, completeCheck, createCheck, listChecks } from "./checks.ts";
 import type { ConfigLoader } from "./config.ts";
@@ -137,6 +141,27 @@ function nonce(): string {
 async function passKey(plan: VerifyPlan, change: Change): Promise<string> {
   const digest = await digestOf({ plan: plan.configDigest, inputs: changeInputsDigest(change) });
   return digest.slice("sha256:".length, "sha256:".length + 12);
+}
+
+// A restart creates a new Factory pass, but must replay the original paid request.
+// Walk back through consecutive interruptions of the same plan and artifact only.
+function interruptedLaunches(
+  history: readonly LoggedPass[],
+  plan: VerifyPlan,
+  artifact: string,
+  key: string,
+) {
+  const resume = new Map<string, string>();
+  for (const gate of plan.gates) {
+    if (gate.spec.kind !== SIMULATION_KIND) continue;
+    for (let i = history.length - 1; i >= 0; i--) {
+      const prior = history[i];
+      if (!prior || prior.artifactHash !== artifact || prior.key !== key) break;
+      if (prior.completed && prior.results.get(gate.name)?.metrics?.launch_unconfirmed !== 1) break;
+      resume.set(gate.name, prior.passId);
+    }
+  }
+  return resume;
 }
 
 export function createPullRequestVerifier(deps: PullRequestVerifierDeps): VerifyPullRequest {
@@ -293,8 +318,12 @@ export function createPullRequestVerifier(deps: PullRequestVerifierDeps): Verify
     }
 
     // 6. An earlier pass that still answers for this artifact version and these inputs.
+    const resume = interruptedLaunches(run.history, plan, change.artifactHash, key);
+    const interrupted = resume.size > 0 && !run.history.at(-1)?.completed;
     const reused =
-      input.rerun === undefined ? reusablePass(run, change.artifactHash, key) : undefined;
+      input.rerun === undefined && !interrupted
+        ? reusablePass(run, change.artifactHash, key)
+        : undefined;
     if (reused) return reuse(reused);
 
     // 7. A new pass. Lifecycle up to `verifying`.
@@ -423,7 +452,9 @@ export function createPullRequestVerifier(deps: PullRequestVerifierDeps): Verify
       {
         evaluators: buildEvaluators({
           domains: {
-            extra: [createAgentrailEvaluator(deps.agentrail ?? { apiKey: undefined }, passId)],
+            extra: [
+              createAgentrailEvaluator(deps.agentrail ?? { apiKey: undefined }, passId, resume),
+            ],
           },
           github: deps.github,
           ...(deps.githubPollMs === undefined ? {} : { githubPollMs: deps.githubPollMs }),

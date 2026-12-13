@@ -76,7 +76,13 @@ const checkPlan = ajv.compile<SimulationPlan>({
     ),
   ],
 });
-export function simulationPlan(input: unknown) {
+export function simulationPlan(input: unknown, enforcement: unknown = "advisory") {
+  if (enforcement !== "advisory" && enforcement !== "shadow")
+    return {
+      ok: false as const,
+      error:
+        "A deployed Agentrail simulation requires advisory or shadow enforcement. Use a candidate check for mandatory verification.",
+    };
   return checkPlan(input)
     ? { ok: true as const, plan: input }
     : {
@@ -147,6 +153,20 @@ export type Scenario = {
 export const scenario = ajv.compile<Scenario>(scenarioShape);
 export const scenarios = ajv.compile<{ items: Scenario[]; nextCursor: string | null }>(
   object({ items: array(scenarioShape), nextCursor: nullable(string) }),
+);
+export type LaunchRecord = {
+  key: string;
+  passId: string;
+  target: { workflowId: string; scenarioId: string; agentModelId: string };
+  id: string | null;
+};
+export const launchRecord = ajv.compile<LaunchRecord>(
+  object({
+    key: string,
+    passId: string,
+    target: object({ workflowId: id, scenarioId: id, agentModelId: id }),
+    id: nullable(id),
+  }),
 );
 export const launch = ajv.compile<{
   executions: { id: string; scenarioId: string; agentModelId: string }[];

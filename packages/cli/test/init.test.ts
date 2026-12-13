@@ -519,6 +519,8 @@ describe("Agentrail setup", () => {
       expect(readFileSync(join(repo.dir, `.factory/workflows/${name}.yaml`), "utf8")).toContain(
         "- agentrail",
       );
+    writeFileSync(path, config.replace("enforcement: advisory", "enforcement: hard_mandatory"));
+    expect(run(["validate"], { cwd: repo.dir }).code).toBe(1);
     writeFileSync(path, config.replace("target: deployed", "target: head"));
     expect(run(["validate"], { cwd: repo.dir }).code).toBe(1);
   });
