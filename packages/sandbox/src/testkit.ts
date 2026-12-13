@@ -154,8 +154,8 @@ export function sandboxConformance(
           ];
           for (const options of cases) {
             const result = await run(box, ["cat"], options);
-            assert.equal(result.stdout, "");
-            assert.equal(result.stderr, "");
+            assert.equal(result.stdout, "", "an omitted or empty stdin must not echo output");
+            assert.equal(result.stderr, "", "an omitted or empty stdin must not write an error");
             assert.deepEqual(result.exit, { code: 0, reason: "exit" });
           }
         }),
