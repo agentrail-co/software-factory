@@ -330,8 +330,8 @@ export function GatesTab({ run }: { run: RunDetail }) {
                     ? { "data-not-run": e.gate, className: "sf-muted" }
                     : {})}
                 >
-                  {simulation && e.result === "running"
-                    ? "Waiting for Agentrail to run and judge the simulation…"
+                  {simulation && (e.result === "pending" || e.result === "running")
+                    ? "Waiting for the Agentrail simulation verdict…"
                     : e.result === "not_run"
                       ? (e.detail ?? e.summary)
                       : e.summary}

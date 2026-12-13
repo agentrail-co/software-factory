@@ -223,3 +223,28 @@ it("shows an Agentrail verdict, cost and rerun in the gates tab", () => {
   ])
     expect(html).toContain(text);
 });
+
+it("distinguishes simulations waiting for a verdict from gates that never ran", () => {
+  const run = detail();
+  for (const result of ["pending", "running", "not_run"] as const) {
+    const html = within(
+      createElement(GatesTab, {
+        run: {
+          ...run,
+          evidence: [
+            {
+              ...gate("signup", result),
+              kind: "builtin.agentrail_simulation",
+              artifactHash: run.artifact?.hash ?? "",
+              detail: "Stopped at a required check",
+            },
+          ],
+        },
+      }),
+    );
+    expect(html.includes("Waiting for the Agentrail simulation verdict")).toBe(
+      result !== "not_run",
+    );
+    if (result === "not_run") expect(html).toContain("Stopped at a required check");
+  }
+});
