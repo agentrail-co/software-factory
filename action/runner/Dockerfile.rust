@@ -25,9 +25,9 @@ ENV PATH="/usr/local/cargo/bin:${PATH}" \
     CARGO_HOME=/opt/cargo
 # Pre-fetch crates outside the offline sandbox (uncomment for your repo; needs a committed
 # Cargo.lock). The bind mount gives cargo every workspace manifest without copying your source
-# into the image:
+# into the image, and running there picks up a `.cargo/config.toml`:
 # RUN --mount=type=bind,source=.,target=/src \
-#     cargo fetch --locked --manifest-path /src/Cargo.toml && chmod -R a+rX /opt/cargo
+#     cd /src && cargo fetch --locked && chmod -R a+rX /opt/cargo
 ENV HOME=/tmp \
     CARGO_TARGET_DIR=/tmp/cargo-target \
     CARGO_NET_OFFLINE=true
