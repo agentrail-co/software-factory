@@ -11,6 +11,7 @@ import { globalPolicyStore, reconcileHosted } from "./phase5-governance.ts";
 import { hostedSinks } from "./placement.ts";
 import { nativeExecutor } from "./runners.ts";
 import type { openStorage } from "./storage.ts";
+
 const RESTRICTED_ROLES: ReadonlySet<Role> = new Set(["owner", "admin", "maintainer"]);
 
 export async function runtime(
