@@ -218,13 +218,8 @@ it("withholds restricted transcripts and blobs from viewers in hosted forwarding
   await owner.register();
   const w = await owner.workspace(),
     root = `/api/hosted/workspaces/${w.id}`;
-  await viewer.register("viewer-restricted@example.test");
-  await owner.json(
-    "POST",
-    `${root}/members`,
-    { email: "viewer-restricted@example.test", role: "viewer" },
-    201,
-  );
+  await viewer.register("v@example.test");
+  await owner.json("POST", `${root}/members`, { email: "v@example.test", role: "viewer" }, 201);
   await viewer.json("POST", `${root}/select`, {});
   await owner.json("PUT", `${root}/model-keys`, model);
   await owner.json("POST", `${root}/repos`, repo, 201);

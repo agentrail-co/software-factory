@@ -332,7 +332,12 @@ export function createApp(options: AppOptions) {
   function accessFor(c: Context<ServerEnv>) {
     if (team) {
       const cookie = c.req.header("cookie") ?? "";
-      return eventAccess(team, c.get("caller"), () => sessions.valid(cookie), source.restrictedEvent);
+      return eventAccess(
+        team,
+        c.get("caller"),
+        () => sessions.valid(cookie),
+        source.restrictedEvent,
+      );
     }
     if (options.readRights)
       return eventAccessFromRights(options.readRights, source.restrictedEvent);
@@ -697,10 +702,14 @@ export function createApp(options: AppOptions) {
     const access = accessFor(c);
     if (access) {
       const events = [];
+      let disclosedRestricted = false;
       for (const event of body.events) {
         const shown = await access.disclose(event);
         if (shown === null) return denied(c, "unauthenticated");
-        if (shown) events.push(approverRunEvent(shown));
+        if (shown) {
+          if (source.restrictedEvent?.(event)) disclosedRestricted = true;
+          events.push(approverRunEvent(shown));
+        }
       }
       const who = c.get("caller");
       const sandbox =
@@ -756,7 +765,7 @@ export function createApp(options: AppOptions) {
       if (!(await access.mayRead())) return denied(c, "unauthenticated");
       const finalRights = await readRights(c);
       if (!finalRights) return denied(c, "unauthenticated");
-      if (!finalRights.restricted && (classified || rights.restricted))
+      if (!finalRights.restricted && (classified || rights.restricted || disclosedRestricted))
         return error(c, 404, `unknown run: ${id}`);
       return c.json({
         ...body,
