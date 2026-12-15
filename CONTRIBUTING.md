@@ -14,7 +14,7 @@ Please read our [Code of Conduct](CODE_OF_CONDUCT.md) before participating, and 
 
 ## Your first pull request
 
-You need git, [Bun](https://bun.sh) 1.4.5 or newer, and Node.js 24. This path needs no Docker, API keys or agent CLIs.
+You need git, [Bun](https://bun.sh) 1.4.5 or newer, and Node.js 24. The commands below select Node with [nvm](https://github.com/nvm-sh/nvm#installing-and-updating); if you already have Node 24 another way, skip the nvm line. This path needs no Docker, API keys or agent CLIs.
 
 1. Pick an open [`good first issue`](https://github.com/agentrail-co/software-factory/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) or [`help wanted`](https://github.com/agentrail-co/software-factory/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) issue. Read its comments to see whether someone has claimed it, and search the [open pull requests](https://github.com/agentrail-co/software-factory/pulls) for its number. If it's free, comment that you're taking it.
 2. Fork the repository on GitHub, then clone your fork and create a branch:
@@ -25,7 +25,7 @@ You need git, [Bun](https://bun.sh) 1.4.5 or newer, and Node.js 24. This path ne
    git switch -c my-change
    ```
 
-3. Install the dependencies and run one small test file on both runtimes. [nvm](https://github.com/nvm-sh/nvm) reads the Node version from `.nvmrc`; run `nvm use` again in each new shell.
+3. Install the dependencies and run one small test file on both runtimes. nvm reads the Node version from `.nvmrc`; run `nvm use` again in each new shell.
 
    ```sh
    source ~/.nvm/nvm.sh && nvm install && nvm use
@@ -45,6 +45,7 @@ You need git, [Bun](https://bun.sh) 1.4.5 or newer, and Node.js 24. This path ne
 6. Commit with a [DCO sign-off](#sign-off-your-commits) and push to your fork:
 
    ```sh
+   git add <files-you-changed>
    git commit -s -m "Describe your change"
    git push -u origin my-change
    ```
