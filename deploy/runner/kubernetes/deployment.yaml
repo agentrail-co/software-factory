@@ -38,7 +38,11 @@ spec:
           type: RuntimeDefault
       containers:
         - name: runner
-          image: ghcr.io/agentrail-co/factory-runner:latest
+          # Pinned to the newest published release (v0.2.1). The ghcr.io/agentrail-co/factory-runner
+          # repository is private, so its digest cannot be resolved from here: append
+          # @sha256:<index-digest> to the tag at deploy time, resolved with
+          # `docker buildx imagetools inspect ghcr.io/agentrail-co/factory-runner:v0.2.1`.
+          image: ghcr.io/agentrail-co/factory-runner:v0.2.1
           imagePullPolicy: IfNotPresent
           envFrom:
             - secretRef:
