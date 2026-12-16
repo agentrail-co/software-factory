@@ -102,7 +102,7 @@ import { wireContextPrompt, wireCoordinatorCredentials } from "./up-context-prom
 import { laneExecutor } from "./up-executor.ts";
 import { factoryMcpGitAccess } from "./up-factory-mcp.ts";
 import { coordinatorFilteredDomain } from "./up-filtered.ts";
-import { gitLabEffectors, gitLabGitAuth, gitLabRepoResolver } from "./up-forge.ts";
+import { forgeEffectors, forgeGitAuth, forgeRepoResolver } from "./up-forge.ts";
 import { FACTORY_NET_MISSING, findFactoryNet, superviseGitProxy } from "./up-git-proxy.ts";
 import { repoResolver, resolverInputs } from "./up-github.ts";
 import { wireLocalEffectors } from "./up-local-agents.ts";
@@ -207,7 +207,7 @@ export async function prepareAgents(input: AgentsInput): Promise<AgentsStarted> 
   );
   const gitAuth =
     (connection && (rt.gitAuth ?? gitAuthFor(connection.tokenProvider, web))) ||
-    (forge && (rt.gitAuth ?? gitLabGitAuth(forge)));
+    (forge && (rt.gitAuth ?? forgeGitAuth(forge)));
 
   // 5. The proxies. factory-net first: without it no agent can clone.
   let gitProxy = rt.gitProxy;
@@ -299,8 +299,8 @@ export async function prepareAgents(input: AgentsInput): Promise<AgentsStarted> 
         pushWiring,
       });
   const { effectors, checks } = wiredEffectors;
-  // GitLab's effectors (#94) beside GitHub's, which have no connection and are never reached.
-  if (forge) effectors.push(...gitLabEffectors(forge));
+  // The forge's effectors (#94) beside GitHub's, which have no connection and are never reached.
+  if (forge) effectors.push(...forgeEffectors(forge));
 
   // 7. The engine, with the context domain (solo mode too) and, with MCP, the connection check.
   const context = wireContext({
@@ -568,7 +568,7 @@ export async function prepareAgents(input: AgentsInput): Promise<AgentsStarted> 
     local?.credential ??
     rt.gitCredential ??
     (async (_repo, signal) => {
-      // GitLab's personal or project token has no expiry here: re-read it periodically.
+      // A GitLab or Forgejo token carries no expiry here: re-read it periodically.
       if (forge) return { ok: true, value: { token: forge.token, expiresAt: now() + 30 * 60_000 } };
       const provider = connection?.tokenProvider;
       if (provider?.getTokenWithExpiry) {
@@ -662,7 +662,7 @@ export async function prepareAgents(input: AgentsInput): Promise<AgentsStarted> 
     resolveRepo:
       local?.resolveRepo ??
       rt.resolveRepo ??
-      (forge ? gitLabRepoResolver(forge) : repoResolver(github, host)),
+      (forge ? forgeRepoResolver(forge) : repoResolver(github, host)),
     ...(contextPrompt || profiles ? { requestOptions } : {}),
     ...(previews ? { previews: previews.publish } : {}),
     // The one live-session ring (ADR-0020 §5): the dispatcher's `sessionEvents` writes it, and
