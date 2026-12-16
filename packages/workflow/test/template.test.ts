@@ -1,4 +1,7 @@
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { validate } from "@agentrail/contracts";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -75,4 +78,34 @@ describe("the built-in dev.issue-to-pr template", () => {
     expect(template.spec.artifacts?.triage?.type).toBe("factory/triage");
     expect(template.spec.artifacts?.spec?.type).toBe("text/spec");
   });
+});
+
+it("finds its own templates when the checkout path contains a space", () => {
+  // URL.pathname keeps the percent-encoding, so a checkout under "/my repo" resolved
+  // ".../my%20repo/templates/" and the check died with ENOENT before reading a single file.
+  const repo = fileURLToPath(new URL("../../..", import.meta.url));
+  const base = join(repo, "packages", "workflow", "test", ".tmp-space-check");
+  const dir = join(base, "path with a space");
+  rmSync(base, { recursive: true, force: true });
+  const runCheck = () =>
+    spawnSync(process.execPath, [join(dir, "scripts/templates.ts"), "--check"], {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: 120_000,
+    });
+  try {
+    mkdirSync(join(dir, "scripts"), { recursive: true });
+    cpSync(join(repo, "packages/workflow/scripts/templates.ts"), join(dir, "scripts/templates.ts"));
+    cpSync(join(repo, "packages/workflow/templates"), join(dir, "templates"), { recursive: true });
+
+    // Prove the fixture is real before trusting an exit code: an empty directory would pass the
+    // check below without reading anything.
+    const twins = readdirSync(join(dir, "templates")).filter((f) => f.endsWith(".yaml"));
+    expect(twins.length).toBeGreaterThan(0);
+
+    const clean = runCheck();
+    expect(clean.status).toBe(0);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
 });
