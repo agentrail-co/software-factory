@@ -51,12 +51,15 @@ metadata:
   name: dev.issue-to-pr
   version: 1
 spec:
+  artifacts:
+    change: { type: git/change }
   defaults:
     harness: codex
     model: openai/gpt-6.2
   stages:
     - id: implement
       kind: agent
+      outputs: [change]
       harness: opencode
       model: openai/qwen2.5-coder
 ```
@@ -170,6 +173,8 @@ Then choose a harness that uses the OpenAI route and a model with the `openai/` 
 ```yaml
 # .factory/workflows/dev.issue-to-pr.yaml
 spec:
+  artifacts:
+    change: { type: git/change }
   defaults:
     harness: codex
     model: openai/gpt-6.2
@@ -177,6 +182,7 @@ spec:
   stages:
     - id: implement
       kind: agent
+      outputs: [change]
       harness: opencode
       model: openai/qwen2.5-coder
 ```
@@ -201,7 +207,7 @@ From `packages/model-proxy/src/proxy.ts`:
 
 ### Token caps
 
-Every run has a token cap. It is `limits.max_tokens` if set on the stage, agent, workflow defaults, or factory defaults; otherwise it is `DEFAULT_RUN_MAX_TOKENS = 50,000,000`. A stage-level `max_tokens` is also applied to lease tokens. The token cap applies regardless of whether any price is configured.
+Every run has a run-level token cap: `limits.max_tokens` from the workflow `spec.defaults`, falling back to the factory `spec.defaults`, and otherwise `DEFAULT_RUN_MAX_TOKENS = 50,000,000`. A stage-level `max_tokens` does not change the run cap; it applies only to that stage's lease tokens. The token cap applies regardless of whether any price is configured.
 
 ### Dollar caps and `--prices`
 
@@ -226,16 +232,17 @@ Supported price fields are `inputPerMTok`, `outputPerMTok`, optional `cacheReadP
 A run's `max_cost_usd` is enforced by the model proxy only when both conditions hold:
 
 1. `--prices` supplied a non-empty price table.
-2. The effective limits include `max_cost_usd` (on the stage, agent, workflow defaults, or factory defaults).
+2. The run-level limits include `max_cost_usd`, which comes only from the workflow `spec.defaults` or factory `spec.defaults`.
 
-Without a price table, runs keep only the token cap and `factory up` prints a startup warning.
+A `max_cost_usd` set on a stage or agent does not become the proxy's run dollar cap; it applies to that attempt's worker request, capped by the run's remaining budget. Without a price table, runs keep only the token cap and `factory up` prints a startup warning.
 
 ### Unpriced models
 
 The proxy allows unpriced models and fails open for dollar enforcement on them:
 
-- If a workflow sets `max_cost_usd` and uses a model with no matching price, the proxy warns at startup and again once per distinct unpriced model when it is used.
-- Dollar budgets are not enforced for that model, but the token cap remains in force.
+- If a workflow sets `max_cost_usd` and uses a model with no matching price, `factory up` warns at startup whether or not a price table was supplied.
+- When a price table is supplied, the proxy enforces dollar caps for runs with a budget and warns once per distinct unpriced model when it is used, failing open on dollars for that model while the token cap remains in force.
+- Without a price table, the proxy budget has no dollar cap (`maxUsd`), so per-model warnings on use are not issued; only the startup warning and token cap apply.
 - To make dollar accounting apply to a free local model, give it an explicit zero price (`inputPerMTok: 0`, `outputPerMTok: 0`) or add a `"*"` fallback.
 - If a workflow sets `max_cost_usd` but a stage does not name a model and no `"*"` fallback exists, the startup warning also reports that unspecified-model case.
 - When an upstream response omits usage, the proxy still charges the reserved worst case toward limits: estimated input from request size (`bytes / 3`) and the requested output (`max_tokens`, or a default of `16,384`). This keeps token caps enforceable with local servers that do not report usage.
