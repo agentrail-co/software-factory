@@ -18,6 +18,13 @@ import { EFFECTOR_SHAPES } from "./up-agents-effectors.ts";
 import type { AgentsInput, AgentsRuntime } from "./up-agents-types.ts";
 import type { UpArgs } from "./up-args.ts";
 import type { wireCoordinatorCredentials } from "./up-context-prompt.ts";
+import {
+  connectGitLab,
+  DEFAULT_GITLAB_URL,
+  GITLAB_EFFECTOR_SHAPES,
+  GITLAB_TOKEN_ENV,
+  type GitLabForge,
+} from "./up-forge.ts";
 import { type BotIdentity, botIdentity, repositoryOwner } from "./up-github.ts";
 import { wireIntake } from "./up-intake.ts";
 import { loadIntegrations } from "./up-integrations.ts";
@@ -152,7 +159,9 @@ export async function loadAgentsConfig(
   const configured = factoryDoc?.spec?.integrations;
   // Linear's effectors exist only where Linear is configured (P2-34).
   const extraShapes = configured?.linear ? LINEAR_EFFECTOR_SHAPES : [];
-  const effectorNames = [...EFFECTOR_SHAPES, ...extraShapes].map((e) => e.name);
+  // GitLab's effectors exist only with --forge gitlab (#94), beside GitHub's.
+  const forgeShapes = args.forge === "gitlab" ? GITLAB_EFFECTOR_SHAPES : [];
+  const effectorNames = [...EFFECTOR_SHAPES, ...extraShapes, ...forgeShapes].map((e) => e.name);
   const compiled = await compileFactory(documents, {
     loadAgent: agentLoader(factoryDir),
     effectors: effectorNames,
@@ -183,7 +192,7 @@ export async function loadAgentsConfig(
         workflow: w.pin.name,
       })),
     ),
-  ].filter((source) => !args.local || !source.type.startsWith("github."));
+  ].filter((source) => !(args.local || args.forge) || !source.type.startsWith("github."));
 
   // The integrations' settings and secrets (P2-39), all checked before anything starts. Nothing
   // is read from the credential store unless something is configured.
@@ -246,11 +255,27 @@ export async function loadAgentsConfig(
       "--dev-unsafe-local-sandbox: agents run on this machine without isolation, as you, with your files and network. Use it only for development.",
     );
 
-  // 3. GitHub: the connection, the bot, the repositories.
-  const connection = args.local
-    ? undefined
-    : (rt.connection ??
-      (await upConnection(args.app, rt.credentials, env.GITHUB_TOKEN, args.githubToken)));
+  // 3. The forge: GitLab with --forge gitlab (no GitHub connection then), else GitHub's
+  //    connection, the bot and the repositories.
+  let forge: GitLabForge | undefined;
+  if (args.forge === "gitlab") {
+    const token = env[GITLAB_TOKEN_ENV];
+    if (!token) fail(`--forge gitlab needs ${GITLAB_TOKEN_ENV} in the environment`);
+    forge = await connectGitLab({
+      origin: args.forgeUrl ?? DEFAULT_GITLAB_URL,
+      repo: args.repos?.[0] ?? "",
+      token: token as string,
+      fetch: rt.forgeFetch ?? transport,
+      signal: AbortSignal.timeout(30_000),
+    }).catch((error: unknown) =>
+      fail(`cannot reach GitLab: ${error instanceof Error ? error.message : String(error)}`),
+    );
+  }
+  const connection =
+    args.local || forge
+      ? undefined
+      : (rt.connection ??
+        (await upConnection(args.app, rt.credentials, env.GITHUB_TOKEN, args.githubToken)));
   const github: GitHubClient = createGitHubClient({
     baseUrl: connection?.baseUrl ?? "https://github.invalid",
     tokenProvider: connection?.tokenProvider ?? {
@@ -262,27 +287,35 @@ export async function loadAgentsConfig(
     },
     ...(connection?.fetch ? { fetch: connection.fetch } : {}),
   });
-  const host = connection?.host ?? "local";
-  const web = host === "github.com" ? "https://github.com" : `https://${host}`;
-  const bot = args.local ? LOCAL_BOT : (rt.bot ?? (await defaultBot(github, args, rt)));
+  const host = forge?.host ?? connection?.host ?? "local";
+  const web = forge
+    ? forge.origin
+    : host === "github.com"
+      ? "https://github.com"
+      : `https://${host}`;
+  const bot = args.local
+    ? LOCAL_BOT
+    : (rt.bot ?? forge?.bot ?? (await defaultBot(github, args, rt)));
   const repos = args.local
     ? [LOCAL_REPO]
-    : [
-        ...new Set(
-          [
-            ...(args.repos ?? []),
-            // An issue source's repositories, and the one a push source (Sentry, Linear) works on.
-            ...intakeSources.flatMap((s) => {
-              const listed = s.filter?.repos;
-              const one = s.filter?.repo;
-              return [
-                ...(Array.isArray(listed) ? listed : []),
-                ...(typeof one === "string" ? [one] : []),
-              ];
-            }),
-          ].map(repository),
-        ),
-      ];
+    : forge
+      ? [forge.binding.repo]
+      : [
+          ...new Set(
+            [
+              ...(args.repos ?? []),
+              // An issue source's repositories, and the one a push source (Sentry, Linear) works on.
+              ...intakeSources.flatMap((s) => {
+                const listed = s.filter?.repos;
+                const one = s.filter?.repo;
+                return [
+                  ...(Array.isArray(listed) ? listed : []),
+                  ...(typeof one === "string" ? [one] : []),
+                ];
+              }),
+            ].map(repository),
+          ),
+        ];
   const owned = repositoryOwner(repos);
   if (!owned.ok) fail(owned.error.message);
   const repoOwner = (owned as { value: string }).value;
@@ -357,5 +390,6 @@ export async function loadAgentsConfig(
     repos,
     repoOwner,
     pushWiring,
+    forge,
   };
 }
