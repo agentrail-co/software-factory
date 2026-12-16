@@ -4,7 +4,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## 0.3.0 — 2026-12-16
 
-The whole repository, including the web app's UI components, is now Apache-2.0. This release also adds `factory doctor`, broadens stack detection in `factory init`, and closes a set of security findings in merging, gates, the GitHub Action and hosted mode.
+All proprietary affectUI Pro UI restrictions are gone: the repository now ships under OSI-approved open-source licenses (Apache-2.0, with MIT and permissive third-party notices in `THIRD_PARTY.md`). This release also adds `factory doctor`, broadens stack detection in `factory init`, and closes a set of security findings in merging, gates, the GitHub Action and hosted mode.
 
 ### Added
 
@@ -12,7 +12,7 @@ The whole repository, including the web app's UI components, is now Apache-2.0. 
 - Detect JVM (Maven, Gradle) and Ruby (Bundler) projects in `factory init` (#137).
 - Ship a starter offline verifier Dockerfile for Rust projects with the GitHub Action (#143).
 - Use Agentrail simulation verdicts as Factory gates (#90).
-- Turn on PostHog session replay for hosted users who opt in (#88).
+- Support operator-configured PostHog session replay for hosted deployments (enabled via project token) (#88).
 - Prepare TestFlight, Android APK and notarized Mac release builds (#161).
 - Walk new contributors through their first pull request in the contributing guide (#142).
 - Add SEO metadata, Open Graph tags, `robots.txt`, a sitemap and `llms.txt` to the web app (#139).
@@ -20,7 +20,7 @@ The whole repository, including the web app's UI components, is now Apache-2.0. 
 
 ### Changed
 
-- Replace the 14 affectUI Pro UI components with our own clean-room Apache-2.0 implementations. No part of the repository or its packages carries a separate license any more (#184).
+- Replace the 14 affectUI Pro UI components with our own clean-room Apache-2.0 implementations, removing all non-OSI affectUI Pro restrictions while retaining MIT/permissive notices in `THIRD_PARTY.md` (#184).
 - Route OpenCode and Pi by model provider (`openai/*` goes to `/openai/v1`) and normalize a trailing `/v1` on upstream proxy URLs (#183).
 - Reject gate flags that the selected mode would silently ignore (#78, #108).
 - Leave out frozen-lockfile installs when the repository has no lockfile (#80, #84, #106).
