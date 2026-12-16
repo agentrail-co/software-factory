@@ -55,6 +55,7 @@ it("requires Bitbucket durable fencing and the fresh source SHA before an approv
   let source = head;
   let target = base;
   let fenced = false;
+  let pinned = false;
   let writes = 0;
   const fake = await fakeForge(async (req, res) => {
     const path = req.url?.split("?")[0]?.split("/").slice(5).join("/");
@@ -91,15 +92,22 @@ it("requires Bitbucket durable fencing and the fresh source SHA before an approv
     const merge = createBitbucketEffectors(client, {
       bot,
       authorizeMerge: async () =>
-        fenced
-          ? { base: "compatible_ff_race", source: "durably_fenced_factory_only" }
-          : { base: "compatible_ff_race" },
+        pinned
+          ? { base: "provider_fenced", source: "durably_fenced_factory_only" }
+          : fenced
+            ? { base: "compatible_ff_race", source: "durably_fenced_factory_only" }
+            : { base: "compatible_ff_race" },
     }).find((e) => e.name === "bitbucket.merge_pull_request");
     if (!merge) throw Error("Missing effector");
     expect(merge).toMatchObject({ requiresApproval: true, guarantee: "idempotent" });
     const effect = request("merge_pull_request");
     expect(await merge.apply(effect, signal)).toMatchObject({ error: { code: "merge_policy" } });
+    // A fast-forward-compatible race is not a server-side head pin: Bitbucket merges whatever the
+    // source branch points at when the POST lands, so the durable fence alone must not admit it.
     fenced = true;
+    expect(await merge.apply(effect, signal)).toMatchObject({ error: { code: "merge_policy" } });
+    expect(writes).toBe(0);
+    pinned = true;
     for (const queued of [true, null, undefined]) {
       pr = short({ queued });
       expect(await merge.apply(effect, signal)).toMatchObject({ error: { code: "not_mergeable" } });

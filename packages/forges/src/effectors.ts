@@ -239,7 +239,11 @@ export function createForgeEffectors(
         !permit ||
         !["compatible_ff_race", "provider_fenced"].includes(permit.base) ||
         (kind === "bitbucket" &&
-          (!headRef.startsWith("factory/") || permit.source !== "durably_fenced_factory_only"))
+          (!headRef.startsWith("factory/") ||
+            permit.source !== "durably_fenced_factory_only" ||
+            // Bitbucket has no server-side head pin on its merge call, so a fast-forward-compatible
+            // race would merge whatever the source branch points at when the POST lands.
+            permit.base !== "provider_fenced"))
       )
         return failed(
           "merge_policy",
