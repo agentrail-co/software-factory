@@ -1319,6 +1319,11 @@ export function reduceRun(
     }
     case "approval.requested": {
       const p = e.payload;
+      // A request delivered twice (a commit replayed into another node, an event merged back)
+      // must keep the approval it already opened. Resetting it reopened a closed approval, and
+      // the decide guard reads this fold, so the approval could be decided a second time. The
+      // server's read model and the approvals reducer both keep the first request.
+      if (s.approvals[p.approvalId]) break;
       // A dismissal retires votes, but already-receipted guidance still needs an answer.
       const guidance = dismissedPredecessor(s, p.stage)?.guidance;
       s.approvals[p.approvalId] = {
