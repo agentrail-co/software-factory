@@ -54,7 +54,7 @@ it("renders the holder, available controls and immutable review SHA", () => {
     expect(reviewOrigin(url)).toBeUndefined();
 });
 
-it("maps 405/501 review-preview errors to a clear unavailable message", async () => {
+it("maps 405/501 responses to a clear unavailable message", async () => {
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
     new Response(JSON.stringify({ ok: false, error: "method not allowed: POST" }), {
       status: 405,
@@ -63,7 +63,7 @@ it("maps 405/501 review-preview errors to a clear unavailable message", async ()
   );
   try {
     await expect(runRequest("/api/v0/runs/r_1/previews", { key: "k" })).rejects.toThrow(
-      "Review previews are not enabled on this coordinator.",
+      "This feature is unavailable on this coordinator.",
     );
   } finally {
     spy.mockRestore();

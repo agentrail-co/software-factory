@@ -21,7 +21,7 @@ export async function runRequest<T>(
   });
   if (!r.ok) {
     if (r.status === 405 || r.status === 501) {
-      throw Error("Review previews are not enabled on this coordinator.");
+      throw Error("This feature is unavailable on this coordinator.");
     }
     const data = await r.json().catch(() => ({}));
     throw Error(
