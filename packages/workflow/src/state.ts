@@ -1319,10 +1319,10 @@ export function reduceRun(
     }
     case "approval.requested": {
       const p = e.payload;
-      // A request delivered twice (a commit replayed into another node, an event merged back)
-      // must keep the approval it already opened. Resetting it reopened a closed approval, and
-      // the decide guard reads this fold, so the approval could be decided a second time. The
-      // server's read model and the approvals reducer both keep the first request.
+      // The first request names the approval. The server's read model
+      // (`server/src/projection.ts`) and the approvals reducer (`approvals/src/reduce.ts`) both
+      // keep it, and the decide guard reads this fold, so replacing it reopened a decided
+      // approval and the same approval could be decided again.
       if (s.approvals[p.approvalId]) break;
       // A dismissal retires votes, but already-receipted guidance still needs an answer.
       const guidance = dismissedPredecessor(s, p.stage)?.guidance;
@@ -1426,6 +1426,11 @@ export function reduceRun(
     case "effect.requested": {
       const p: EffectRequestedPayload = e.payload;
       const before = s.effects[p.idempotencyKey];
+      // Only success is protected: `requestAgain()` re-requests the same key on purpose when a
+      // person retries a failure, and that must still reset the record. Replacing a succeeded one
+      // made the run forget the result (a merge, a published artifact) and counted another try,
+      // and `decide/live-effects.ts` reads the merge from this record.
+      if (before?.status === "succeeded") break;
       s.effects[p.idempotencyKey] = {
         key: p.idempotencyKey,
         stage: p.stage,
