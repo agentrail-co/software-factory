@@ -31,7 +31,7 @@
     "@agentrail/store": "workspace:*",
     "@agentrail/sync": "workspace:*",
     "@agentrail/workflow": "workspace:*",
-    "@hono/node-server": "2.1.11",
+    "@hono/node-server": "2.1.12",
     "hono": "4.13.21",
     "yaml": "2.9.1"
   },
