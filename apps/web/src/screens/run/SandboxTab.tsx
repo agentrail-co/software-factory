@@ -8,8 +8,9 @@ import { LimitsView } from "../../components/agent/LimitsView.tsx";
 import { LiveSession } from "../../components/agent/LiveSession.tsx";
 import { Previews } from "../../components/agent/Previews.tsx";
 import { Section } from "../../components/bits.tsx";
-import { useCaps, useFactory, useNow, usePreviews, useViewer } from "../../data/react.tsx";
+import { useCaps, useFactory, useNode, useNow, usePreviews, useViewer } from "../../data/react.tsx";
 import { clock, minutes, money, relative } from "../../lib/format.ts";
+import { isReplica, may } from "../../model/access.ts";
 import { spendAgainst } from "../../model/estimate.ts";
 import { limitRows } from "../../model/limits.ts";
 import { runningAttempts } from "../../model/session.ts";
@@ -38,9 +39,9 @@ function AgentSandbox({ run }: { run: RunDetail }) {
     | undefined;
   const { client } = useFactory();
   const viewer = useViewer();
-  const caps = useCaps(run.requesterId);
-  const steerer = caps.actions.has("guide");
-  const canRequestPreview = viewer.mode !== "team" || steerer || caps.decide;
+  const node = useNode();
+  const steerer = useCaps(run.requesterId).actions.has("guide");
+  const canRequestPreview = !isReplica(node) && may(viewer, "read");
   const change = run.artifactViews?.findLast((a) => a.type === "git/change" && !a.supersededBy);
 
   const attempts = run.stageRuns ?? [];

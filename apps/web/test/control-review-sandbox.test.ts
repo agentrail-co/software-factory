@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { V0_CAPABILITIES } from "../src/data/http-client.ts";
-import { soloViewer } from "../src/model/access.ts";
+import { isReplica, may, soloViewer, type Viewer } from "../src/model/access.ts";
 import { ControlConsole } from "../src/screens/run/ControlConsole.tsx";
 import {
   ReviewPreviewCard,
@@ -68,6 +68,17 @@ it("maps 405/501 review-preview errors to a clear unavailable message", async ()
   } finally {
     spy.mockRestore();
   }
+});
+
+it("allows read-only team viewers on a coordinator to request review previews, but not replicas", () => {
+  const reader: Viewer = {
+    mode: "team",
+    id: "rev",
+    roles: ["viewer"],
+    can: new Set(["read"]),
+  };
+  expect(!isReplica(undefined) && may(reader, "read")).toBe(true);
+  expect(!isReplica({ id: "n1", role: "replica" }) && may(reader, "read")).toBe(false);
 });
 
 it("exposes Config Studio in navigation for local and demo servers", () => {
