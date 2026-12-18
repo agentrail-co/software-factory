@@ -1,15 +1,17 @@
 import { createReadStream } from "node:fs";
 import { posix } from "node:path";
 import type { Runner } from "@agentrail/contracts";
-import type {
-  EvidenceLink,
-  EvidenceSink,
-  ExecResult,
-  GateContext,
-  GateOutcome,
-  VerifierPass,
-  VerifierProvider,
-  VerifierWorkspace,
+import {
+  digestOfSync,
+  type EvidenceLink,
+  type EvidenceSink,
+  type ExecResult,
+  type GateContext,
+  type GateOutcome,
+  MAX_TIMER_MS,
+  type VerifierPass,
+  type VerifierProvider,
+  type VerifierWorkspace,
 } from "@agentrail/gates";
 import type { Sandbox, SandboxProvider } from "@agentrail/sandbox";
 import { createDockerProvider, type DockerSandboxSpec } from "@agentrail/sandbox/docker";
@@ -283,7 +285,7 @@ export function createVerifierProvider(options: VerifierOptions): VerifierProvid
   const limit = options.outputLimitBytes ?? 64 * 1024;
   if (!Number.isSafeInteger(limit) || limit < 0) throw new Error("Invalid verifier output limit");
 
-  return async (change, pass) => {
+  const verifier: VerifierProvider = async (change, pass) => {
     if (kind === "docker" && !options.sandboxProvider) await provider.list();
     const staged = await stageCheckouts(change, pass.signal, options.gitAuth, namePrefix);
     const boxes = new Set<Allocation>();
@@ -475,6 +477,11 @@ export function createVerifierProvider(options: VerifierOptions): VerifierProvid
     };
     return workspace;
   };
+  // The engine keys cached results by this, so one runner's result is never reused for another.
+  return Object.assign(verifier, {
+    environmentDigest: async (name: string | undefined) =>
+      digestOfSync({ isolation: kind, runner: (await options.resolveRunner?.(name)) ?? {} }),
+  });
 }
 
 export async function inExecution(
@@ -488,7 +495,8 @@ export async function inExecution(
   if (!ctx.workspace)
     return { result: "error", summary: "Execution gate needs a verifier workspace" };
   const evidence: EvidenceLink[] = [];
-  const deadline = AbortSignal.timeout(ctx.gate.timeoutMs);
+  // A timer longer than about 24.8 days overflows and fires after 1 ms.
+  const deadline = AbortSignal.timeout(Math.min(ctx.gate.timeoutMs, MAX_TIMER_MS));
   const signal = AbortSignal.any([deadline, ctx.signal]);
   const provided: VerifierPass = ctx.workspace;
   let owned: VerifierWorkspace | undefined;

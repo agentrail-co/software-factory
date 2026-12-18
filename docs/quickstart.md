@@ -34,20 +34,20 @@ How it works inside is in the [architecture plan](architecture-plan.md). You don
 1. Download the archive for your machine and `SHA256SUMS` from [GitHub Releases](https://github.com/agentrail-co/software-factory/releases). Archives are named `factory-<version>-<os>-<arch>.tar.gz`, where `os` is `darwin` or `linux` and `arch` is `arm64` or `x64`.
 2. Check the download and extract it only after the checksum passes. This example uses Apple Silicon. Substitute your archive name throughout and use `sha256sum -c -` on Linux.
    ```sh
-   grep '  factory-0.2.1-darwin-arm64.tar.gz$' SHA256SUMS | shasum -a 256 -c - && tar -xzf factory-0.2.1-darwin-arm64.tar.gz
+   grep '  factory-0.3.0-darwin-arm64.tar.gz$' SHA256SUMS | shasum -a 256 -c - && tar -xzf factory-0.3.0-darwin-arm64.tar.gz
    ```
-   Success: `factory-0.2.1-darwin-arm64.tar.gz: OK`.
+   Success: `factory-0.3.0-darwin-arm64.tar.gz: OK`.
 3. **macOS only:** the binaries are signed ad hoc but not notarized, so Gatekeeper blocks a downloaded copy. Clear the quarantine flag:
    ```sh
-   xattr -d com.apple.quarantine factory-0.2.1-darwin-arm64/bin/*
+   xattr -d com.apple.quarantine factory-0.3.0-darwin-arm64/bin/*
    ```
 4. Put `bin/` on your PATH, then check it works:
    ```sh
-   export FACTORY_HOME="$PWD/factory-0.2.1-darwin-arm64"
+   export FACTORY_HOME="$PWD/factory-0.3.0-darwin-arm64"
    export PATH="$FACTORY_HOME/bin:$PATH"
    factory --version
    ```
-   Success: it prints `0.2.1`. Add both `export` lines to your shell profile to keep them. A symlink to `bin/factory` from a directory already on PATH also works.
+   Success: it prints `0.3.0`. Add both `export` lines to your shell profile to keep them. A symlink to `bin/factory` from a directory already on PATH also works.
 
 The archive also holds `bin/factory-net` (the git proxy), `share/factory/web/` (the web app) and `share/factory/gateway/` (the egress gateway's Docker build context). `factory` finds them by following its own path, so keep them together.
 
@@ -76,7 +76,7 @@ alias factory="bun $PWD/packages/cli/src/bin.ts"
 docker build -f "$FACTORY_CHECKOUT_DIR/go/factory-net/Dockerfile.gateway" -t agentrail-egress-gateway:local "$FACTORY_CHECKOUT_DIR/go/factory-net"
 ```
 
-A checkout prints the version it was built from (`0.2.1` for this release).
+A checkout prints the version it was built from (`0.3.0` for this release).
 
 </details>
 
@@ -101,7 +101,7 @@ Run these in a clone of your repository, on its default branch.
    ```sh
    factory init
    ```
-   Success: the list of created files, then `factory validate: ok. 0 errors, 0 warnings in 13 files.`, then a short "Next:" list. This guide covers that list.
+   Success: the list of created files, then `factory validate: ok. 0 errors, 0 warnings in 14 files.`, then a short "Next:" list. This guide covers that list.
 
    | File | What it is |
    |---|---|
@@ -109,7 +109,7 @@ Run these in a clone of your repository, on its default branch.
    | `.factory/workflows/dev.issue-to-pr.yaml` | The issue-to-PR workflow, as a small overlay on the built-in one. It sets the per-run limits, lists the gates your change must pass, and turns on solo mode, so you can approve your own issue's change. |
    | `.factory/workflows/verify.pull-request.yaml` | Verify-only mode: the same gates on pull requests that other agents or people open. |
    | `.factory/agents/` | `triage.md`, `plan.md` and `implement.md`: what each agent is told. Edit them like any Markdown file. |
-   | `.factory/gates/` | One file per gate: `protected_paths`, `diff_limits`, `secret_scan`, and `tests`, `typecheck` and `lint` when those commands exist. |
+   | `.factory/gates/` | One file per gate: `protected_paths`, `diff_limits`, `secret_scan`, and `tests`, `typecheck` and `lint` when those commands exist, plus `fail_to_pass` when the test runner can name the tests a change adds (Vitest, Jest, `bun test` or pytest). |
    | `.factory/policy/protected-paths.txt` | Extra paths no agent may change. `.factory/**` and `.github/workflows/**` are always protected. |
    | `.factory/runners/default.yaml` | The sandbox image and the commands the gates run. You build that image in step 4. |
    | `.factory/.schemas/`, `.vscode/settings.json` | JSON Schemas so your editor completes and checks the files above. |
@@ -118,7 +118,7 @@ Run these in a clone of your repository, on its default branch.
    ```sh
    factory validate
    ```
-   Success: `factory validate: ok. 0 errors, 0 warnings in 13 files.` When something is wrong, it gives the file, line and what to change.
+   Success: `factory validate: ok. 0 errors, 0 warnings in 14 files.` When something is wrong, it gives the file, line and what to change.
 
 Measured: each of these commands takes under a second.
 
@@ -191,7 +191,7 @@ Success: every command gate passes, for example `✓ tests  pass: Command exited
 
 The base image is pinned by digest, so a rebuild uses the same Node image; update the digest deliberately when you upgrade. For Python or Go, start from an image with Python 3.12+ and your toolchain, and install your dependencies the same way. For a fuller example, see [`action/runner/Dockerfile.agent`](../action/runner/Dockerfile.agent) in this repository: it pins its base images by digest. When `package-lock.json` (or your lockfile) changes, rebuild the image.
 
-If you only need gates (`factory baseline`, `factory gate run`) and not live agent runs, start from a gates-only verifier Dockerfile instead: [Node/TypeScript](../action/runner/Dockerfile.node), [Python](../action/runner/Dockerfile.python) or [Go](../action/runner/Dockerfile.go). Coming from Symphony, Attractor or a custom agent loop? [Moving from Symphony](from-symphony.md) maps those concepts to `.factory/` and shows the quickest path to gates on an existing repository.
+If you only need gates (`factory baseline`, `factory gate run`) and not live agent runs, start from a gates-only verifier Dockerfile instead: [Node/TypeScript](../action/runner/Dockerfile.node), [Python](../action/runner/Dockerfile.python), [Go](../action/runner/Dockerfile.go) or [Rust](../action/runner/Dockerfile.rust). Coming from Symphony, Attractor or a custom agent loop? [Moving from Symphony](from-symphony.md) maps those concepts to `.factory/` and shows the quickest path to gates on an existing repository.
 
 Commit `.factory/` and `.vscode/settings.json`, and push them to your default branch. `factory up` reads `.factory/` from your clone when it starts. After you edit it, restart `factory up`.
 
@@ -303,7 +303,7 @@ Replace `<your-login>` with your GitHub login. `--owner` makes your labels and r
 factory up: serving http://127.0.0.1:7347
   store:   /path/to/your-repo/.factory-local/factory.sqlite
   agents:  dev.issue-to-pr@2, verify.pull-request@1; model proxy http://127.0.0.1:<port> (anthropic)
-  web app: /path/to/factory-0.2.1-darwin-arm64/share/factory/web
+  web app: /path/to/factory-0.3.0-darwin-arm64/share/factory/web
 Press Ctrl+C to stop.
 ```
 

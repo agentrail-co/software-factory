@@ -5,7 +5,9 @@ import { applyCommand } from "./apply.ts";
 import { parseArgs, USAGE } from "./args.ts";
 import { baselineCommand } from "./baseline.ts";
 import { CHANGE_GROUP_USAGE } from "./change-group.ts";
+import { DAEMON_USAGE } from "./daemon-args.ts";
 import { defaultSeams } from "./defaults.ts";
+import { type DoctorProbes, doctor, formatDoctor } from "./doctor.ts";
 import { findingsCommand } from "./findings.ts";
 import { formatHuman, formatJson } from "./format.ts";
 import { init, initAsync } from "./init.ts";
@@ -34,6 +36,8 @@ export interface Io {
   seams?: Seams;
   /** For `init`: the origin remote's URL for a directory. Default: asks git. */
   remoteUrl?: (dir: string) => string | undefined;
+  /** For `doctor`: how it asks git and Docker, and the environment. Default: the real ones. */
+  doctorProbes?: Partial<DoctorProbes>;
 }
 
 export interface Outcome {
@@ -48,6 +52,8 @@ export function run(argv: readonly string[], io: Io): Outcome {
   switch (parsed.command) {
     case "help":
       return { code: 0, stdout: USAGE, stderr: "" };
+    case "daemon-help":
+      return { code: 0, stdout: DAEMON_USAGE, stderr: "" };
     case "relay-help":
       return { code: 0, stdout: RELAY_USAGE, stderr: "" };
     case "change-group-help":
@@ -71,6 +77,7 @@ export function run(argv: readonly string[], io: Io): Outcome {
         stderr: "factory: github-app runs only from the factory binary\n",
       };
     case "up":
+    case "daemon":
     case "change-group":
     case "run":
     case "relay":
@@ -124,6 +131,7 @@ export function run(argv: readonly string[], io: Io): Outcome {
     case "team":
     case "team-policy":
     case "login":
+    case "doctor":
       // Asynchronous: bin.ts runs them with gateRun(), ledgerImport(), plan() and explain(), and
       // runAsync() runs simulate, replay, findings, team and login.
       return {
@@ -246,6 +254,18 @@ export async function runAsync(argv: readonly string[], io: AsyncIo): Promise<Ou
       return {
         code: report.ok ? 0 : 1,
         stdout: parsed.json ? formatJson(report) : formatHuman(report),
+        stderr: "",
+      };
+    }
+    case "doctor": {
+      const report = await doctor(parsed.args, {
+        cwd: io.cwd,
+        ...(io.seams ? { seams: io.seams } : {}),
+        ...(io.doctorProbes ? { probes: io.doctorProbes } : {}),
+      });
+      return {
+        code: report.ok ? 0 : 1,
+        stdout: parsed.args.json ? `${JSON.stringify(report, null, 2)}\n` : formatDoctor(report),
         stderr: "",
       };
     }

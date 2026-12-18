@@ -122,6 +122,76 @@ describe("factory gate run", () => {
     }
   }, 15_000);
 
+  it("reads .factory/ at the base revision in --base mode, not from the head or the working tree", async () => {
+    const local = tempRepo({ "package.json": '{"name":"demo","scripts":{"test":"exit 0"}}' });
+    try {
+      local.init();
+      const bare = local.commit();
+      expect(run(["init", "--verify-only", "--no-editor"], { cwd: local.dir }).code).toBe(0);
+      const base = local.commit();
+      // The change weakens the gate that guards it.
+      const gate = ".factory/gates/protected_paths.yaml";
+      const strict = readFileSync(join(local.dir, gate), "utf8");
+      expect(strict).toContain("enforcement: hard_mandatory");
+      local.write({ [gate]: strict.replace("hard_mandatory", "advisory") });
+      local.commit();
+
+      const gateRunJson = async (from: string) => {
+        const io = runtime("", { cwd: local.dir, env: {} });
+        const parsed = parseGateArgs(["run", "--base", from, "--isolation", "local", "--json"]);
+        if (parsed === "help" || !parsed.ok) throw new Error("bad test args");
+        return { code: await gateRun(parsed.args, io.rt), io };
+      };
+
+      const weakened = await gateRunJson(base);
+      const gates: { gate: string; enforcement: string }[] = JSON.parse(weakened.io.text()).gates;
+      expect(gates.find((g) => g.gate === "protected_paths")?.enforcement).toBe("hard_mandatory");
+      expect(weakened.io.errors()).toContain("the gates are read at");
+
+      const none = await gateRunJson(bare);
+      expect(none.code).toBe(GATE_EXIT.usage);
+      expect(none.io.errors()).toContain("has no .factory/ directory");
+    } finally {
+      local.dispose();
+    }
+  }, 30_000);
+
+  it("runs a gate on a container-only secondary runner with --isolation local, as baseline does", async () => {
+    const local = tempRepo({ "package.json": '{"name":"demo","scripts":{"test":"exit 0"}}' });
+    try {
+      local.init();
+      expect(run(["init", "--verify-only", "--no-editor"], { cwd: local.dir }).code).toBe(0);
+      const workflow = ".factory/workflows/verify.pull-request.yaml";
+      local.write({
+        ".factory/runners/lint.yaml": `apiVersion: factory/v1beta1
+kind: Runner
+metadata: { name: lint }
+spec: { isolation: [container] }
+`,
+        ".factory/gates/lint.yaml": `apiVersion: factory/v1beta1
+kind: Gate
+metadata: { name: lint }
+spec: { kind: command, runner: lint, run: "exit 0", timeout: 1m, enforcement: hard_mandatory }
+`,
+        [workflow]: readFileSync(join(local.dir, workflow), "utf8").replace(
+          "        - tests",
+          "        - tests\n        - lint",
+        ),
+      });
+      const base = local.commit();
+      local.write({ "README.md": "change" });
+      local.commit();
+      const io = runtime("", { cwd: local.dir, env: {} });
+      const parsed = parseGateArgs(["run", "--base", base, "--isolation", "local", "--json"]);
+      if (parsed === "help" || !parsed.ok) throw new Error("bad test args");
+      await gateRun(parsed.args, io.rt);
+      const gates: { gate: string; result: string }[] = JSON.parse(io.text()).gates;
+      expect(gates.find((g) => g.gate === "lint")?.result).toBe("pass");
+    } finally {
+      local.dispose();
+    }
+  }, 30_000);
+
   it("reports a remote HTTP judge proxy as a configuration error before any request", async () => {
     let requests = 0;
     const apiUrl = "https://forge.example.test";

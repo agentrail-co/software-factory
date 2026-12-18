@@ -11,6 +11,18 @@ import { parseChangeGroupArgs } from "./change-group.ts";
 import { CONNECT_USAGE, type ConnectArgs, parseConnect } from "./connect.ts";
 import { COORDINATOR_USAGE, type CoordinatorArgs, parseCoordinatorArgs } from "./coordinator.ts";
 import {
+  DAEMON_USAGE,
+  DAEMON_USAGE_LINE,
+  type DaemonArgs,
+  parseDaemonArgs,
+} from "./daemon-args.ts";
+import {
+  DOCTOR_USAGE,
+  DOCTOR_USAGE_LINE,
+  type DoctorArgs,
+  parseDoctorArgs,
+} from "./doctor-args.ts";
+import {
   EXPLAIN_USAGE,
   EXPLAIN_USAGE_LINE,
   type ExplainArgs,
@@ -61,6 +73,7 @@ import {
 } from "./migration-args.ts";
 import { NODE_USAGE, type NodeArgs, parseNodeArgs } from "./node-args.ts";
 import type { PackArgs } from "./pack.ts";
+import { PHASE4_USAGE, PHASE4_USAGE_LINES } from "./phase4/usage.ts";
 import { PLAN_USAGE, PLAN_USAGE_LINE, type PlanArgs, parsePlanArgs } from "./plan-args.ts";
 import { parseRelayArgs, RELAY_USAGE, RELAY_USAGE_LINE, type RelayArgs } from "./relay-args.ts";
 import {
@@ -133,6 +146,7 @@ export type Parsed =
       /** Wave 4 (ADR-0019 §5): `--team-policy <file|->`, the policy to check the floors of. */
       teamPolicy?: string;
     }
+  | { command: "doctor"; args: DoctorArgs }
   | { command: "init"; args: InitArgs }
   | { command: "baseline"; args: BaselineArgs }
   | { command: "schemas"; args: SchemasArgs }
@@ -144,6 +158,8 @@ export type Parsed =
   | ReturnType<typeof parseChangeGroupArgs>
   | { command: "replay"; args: ReplayArgs }
   | { command: "up"; args: UpArgs }
+  | { command: "daemon"; args: DaemonArgs }
+  | { command: "daemon-help" }
   | { command: "relay"; args: RelayArgs }
   | { command: "relay-help" }
   | { command: "runner"; args: RunnerArgs }
@@ -227,6 +243,13 @@ export function parseArgs(argv: readonly string[]): Parsed {
     const up = parseUpArgs(args);
     if (up === "help") return { command: "help" };
     return up.ok ? { command: "up", args: up.args } : { command: "error", message: up.message };
+  }
+  if (command === "daemon") {
+    const daemon = parseDaemonArgs(args);
+    if (daemon === "help") return { command: "daemon-help" };
+    return daemon.ok
+      ? { command: "daemon", args: daemon.args }
+      : { command: "error", message: daemon.message };
   }
   if (command === "relay") {
     const relay = parseRelayArgs(args);
@@ -318,6 +341,13 @@ export function parseArgs(argv: readonly string[]): Parsed {
     return login.ok
       ? { command: "login", args: login.args }
       : { command: "error", message: login.message };
+  }
+  if (command === "doctor") {
+    const doctor = parseDoctorArgs(args);
+    if (doctor === "help") return { command: "help" };
+    return doctor.ok
+      ? { command: "doctor", args: doctor.args }
+      : { command: "error", message: doctor.message };
   }
   if (command === "init") {
     const init = parseInitArgs(args);
@@ -419,11 +449,12 @@ Usage:
   factory apply <file-or-dir> [--dir <repo>] [--dry-run] [--json]
   factory validate [dir] [--json] [--team-policy <file|->]
   factory validate <file.yaml> [--kind <Kind>] [--json]
-  ${COORDINATOR_USAGE}
+  ${DOCTOR_USAGE_LINE}
+  ${COORDINATOR_USAGE} [experimental]
   factory change-group <create|list|show|approve|apply> [--help]
   ${IMPORT_USAGE}
   ${EXPORT_USAGE}
-  ${BACKUP_USAGE}
+  ${BACKUP_USAGE} [experimental]
   ${NODE_USAGE}
   ${INIT_USAGE_LINE}
   ${BASELINE_USAGE_LINE}
@@ -434,6 +465,7 @@ Usage:
   ${REPLAY_USAGE_LINE}
   ${SCHEMAS_USAGE_LINE}
   ${UP_USAGE_LINE}
+  ${DAEMON_USAGE_LINE}
   ${RELAY_USAGE_LINE}
   ${WORKER_USAGE_LINE}
   ${RUNNER_USAGE_LINE}
@@ -450,6 +482,11 @@ Usage:
   ${TEAM_USAGE_LINE}
   ${TEAM_POLICY_USAGE_LINES.join("\n  ")}
   ${LOGIN_USAGE_LINE}
+  ${PHASE4_USAGE_LINES.join("\n  ")}
+
+[experimental] commands are not supported for production use yet: a team coordinator has no
+standby, promotion or handoff, and restoring a live coordinator from a backup is unsupported
+(see CHANGELOG.md and docs/runbooks/backups.md).
 
 pack      Install a directory or tar archive containing pack.yaml or pack.json, or a YAML/JSON
           bundle. A manifest has name, version, optional description, and files with path and
@@ -488,6 +525,7 @@ Options:
 validate exit code: 0 when there are no errors (warnings never fail the run), 1 when there are
 errors, 2 when the command line is wrong.
 
+${DOCTOR_USAGE}
 ${INIT_USAGE}
 ${BASELINE_USAGE}
 ${PLAN_USAGE}
@@ -497,6 +535,7 @@ ${RUN_USAGE}
 ${REPLAY_USAGE}
 ${SCHEMAS_USAGE}
 ${UP_USAGE}
+${DAEMON_USAGE}
 ${RELAY_USAGE}
 ${WORKER_USAGE}
 ${RUNNER_USAGE}
@@ -512,4 +551,5 @@ team policy  Read or set the team policy (ADR-0019) on the running coordinator, 
 
   ${TEAM_POLICY_USAGE_LINES.join("\n  ")}
 
-${LOGIN_USAGE}`;
+${LOGIN_USAGE}
+${PHASE4_USAGE}`;

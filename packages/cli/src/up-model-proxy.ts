@@ -44,7 +44,11 @@
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { createSecretGuard, defaultHarnessModel } from "@agentrail/agent-stage";
+import {
+  createSecretGuard,
+  defaultHarnessModel,
+  harnessModelProvider,
+} from "@agentrail/agent-stage";
 import type { AgentStage, Limits, Usage } from "@agentrail/contracts";
 import { type CatalogEntry, KNOWN_AGENT_LOGINS, selectModel } from "@agentrail/judge";
 import {
@@ -437,8 +441,8 @@ export function warnUnpricedModels(
  *   such a policy is granted none: the decider refuses to start it for the same reason.
  * - Without such a policy nothing is pinned and the request names no model: the worker's harness
  *   runs its installed default, so that default is what is granted, as before.
- * - A stage's model is granted only on the provider route its harness speaks (its default
- *   model's vendor). Every attempt's agent counts, a fanout's branches included (P2-R3a H6).
+ * - A stage's model is granted only on the route its harness uses for that selector.
+ *   Every attempt's agent counts, a fanout's branches included (P2-R3a H6).
  * - **The final grant is checked against the pinned policy** (`RunConfig.policy.allow`), every
  *   model of it, a judge's included: one the policy doesn't allow is refused, whatever named it.
  */
@@ -466,19 +470,16 @@ export function workflowModelGrant(
       refused.push(`Stage ${stage.id}'s ${denied}.`);
       continue;
     }
-    const pinned = workflow.harnessModels?.[harness];
-    const installed = defaultHarnessModel(harness);
-    // The route the harness speaks, by its default model's vendor: the pinned one when there is.
-    const route = (pinned ?? installed)?.split("/")[0];
-    if (route === undefined) continue;
     const model =
       stage.model ??
       agent?.model ??
       defaults?.model ??
       workflow.factoryDefaults.model ??
-      pinned ??
-      (restricted ? undefined : installed);
-    if (model !== undefined && model.split("/")[0] === route) wanted.add(model);
+      workflow.harnessModels?.[harness] ??
+      (restricted ? undefined : defaultHarnessModel(harness));
+    if (model === undefined) continue;
+    const route = harnessModelProvider(harness, model);
+    if (route && model.startsWith(`${route}/`)) wanted.add(model);
   }
   // compile includes only gates referenced by the effective stages and their preconditions.
   for (const gate of Object.values(workflow.gates)) {
@@ -627,10 +628,14 @@ export async function startModelProxy(options: ModelProxyOptions): Promise<Model
       options.onUsage?.(record);
       if (!options.log) return;
       // Never log arbitrary paths, request bodies, or credentials disguised as model names.
+      // A namespaced id carries its owner ("Qwen/Qwen2.5-Coder-7B-Instruct"), so '/' is allowed
+      // between segments that each start with a letter or digit. That still admits no '..', no
+      // leading or trailing separator and nothing that could read as a path.
       const model =
         record.model === null
           ? null
-          : /^[A-Za-z0-9._:-]{1,200}$/.test(record.model)
+          : record.model.length <= 200 &&
+              /^[A-Za-z0-9][A-Za-z0-9._:-]*(?:\/[A-Za-z0-9][A-Za-z0-9._:-]*)*$/.test(record.model)
             ? guard.redact(record.model)
             : "[invalid]";
       options.log(

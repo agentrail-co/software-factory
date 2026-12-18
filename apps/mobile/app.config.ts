@@ -20,6 +20,14 @@ if (apnsEnvironment !== "development" && apnsEnvironment !== "production") {
 const applicationId =
   appEnvironment === "production" ? MOBILE_URL_SCHEME : `${MOBILE_URL_SCHEME}.${appEnvironment}`;
 
+const appGroupIdentifier =
+  appEnvironment === "production"
+    ? `group.${MOBILE_URL_SCHEME}`
+    : `group.${MOBILE_URL_SCHEME}.${appEnvironment}`;
+
+// Off by default: the widget extension needs `@bacons/apple-targets` installed to prebuild.
+const iosWidgets = process.env.APP_IOS_WIDGETS === "1";
+
 // The owner supplies a verified HTTPS origin for each deployed environment.
 const configuredOrigin = process.env.APP_SERVER_ORIGIN?.trim();
 if (
@@ -40,18 +48,52 @@ if (
   throw new Error("APP_SERVER_ORIGIN must be a bare HTTPS origin on the default port.");
 }
 
+// The brand tile behind the white mark (apps/web/public/favicon.svg).
+const INK_NAVY = "#050D24";
+
 const config: ExpoConfig = {
   name: "AgentRail Factory",
   slug: "agentrail-factory",
-  version: "0.0.0",
+  owner: "agentrail",
+  version: "0.2.0",
   platforms: ["ios", "android"],
   scheme: MOBILE_URL_SCHEME,
   userInterfaceStyle: "automatic",
+  icon: "./assets/icon.png",
   ios: {
     bundleIdentifier: applicationId,
+    // Signs the extension targets; EAS Build supplies it from the credentials otherwise.
+    ...(process.env.APPLE_TEAM_ID ? { appleTeamId: process.env.APPLE_TEAM_ID } : {}),
+    supportsTablet: true,
+    // Only HTTPS and the system Keychain, so no export compliance question on each upload.
+    config: { usesNonExemptEncryption: false },
     associatedDomains: [`applinks:${serverOrigin.hostname}`],
-    entitlements: { "aps-environment": apnsEnvironment },
+    entitlements: {
+      "aps-environment": apnsEnvironment,
+      "com.apple.security.application-groups": [appGroupIdentifier],
+    },
+    infoPlist: {
+      NSCameraUsageDescription:
+        "AgentRail uses the camera to scan one-time QR pairing codes from your local desktop.",
+      NSMicrophoneUsageDescription:
+        "AgentRail uses the microphone when you choose to dictate task descriptions or review comments.",
+      NSSpeechRecognitionUsageDescription:
+        "AgentRail uses on-device speech recognition when you dictate task descriptions or review comments.",
+      NSFaceIDUsageDescription:
+        "AgentRail uses Face ID to unlock the app and confirm protected actions.",
+      NSLocalNetworkUsageDescription:
+        "AgentRail connects over your local network to pair with your AgentRail desktop daemon.",
+      NSBonjourServices: ["_agentrail._tcp"],
+      ...(iosWidgets
+        ? {
+            NSSupportsLiveActivities: true,
+            // Lets Siri take "Check Factory approvals" for the shortcut phrases.
+            INAlternativeAppNames: [{ INAlternativeAppName: "Factory" }],
+          }
+        : {}),
+    },
     privacyManifests: {
+      NSPrivacyTracking: false,
       NSPrivacyAccessedAPITypes: [
         {
           NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryFileTimestamp",
@@ -59,13 +101,18 @@ const config: ExpoConfig = {
         },
         {
           NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryUserDefaults",
-          NSPrivacyAccessedAPITypeReasons: ["CA92.1"],
+          NSPrivacyAccessedAPITypeReasons: ["CA92.1", "1C8F.1"],
         },
       ],
     },
   },
   android: {
     package: applicationId,
+    adaptiveIcon: {
+      foregroundImage: "./assets/adaptive-foreground.png",
+      monochromeImage: "./assets/adaptive-foreground.png",
+      backgroundColor: INK_NAVY,
+    },
     ...(process.env.GOOGLE_SERVICES_JSON
       ? { googleServicesFile: process.env.GOOGLE_SERVICES_JSON }
       : {}),
@@ -85,8 +132,20 @@ const config: ExpoConfig = {
       },
     ],
   },
-  plugins: ["expo-router", "expo-secure-store", "expo-notifications"],
-  extra: { appEnvironment, serverOrigin: serverOrigin.origin },
+  plugins: [
+    "expo-router",
+    "expo-secure-store",
+    ["expo-notifications", { icon: "./assets/notification-icon.png", color: INK_NAVY }],
+    // Builds the extension in `targets/widget`.
+    ...(iosWidgets ? ["@bacons/apple-targets"] : []),
+  ],
+  extra: {
+    appEnvironment,
+    appGroupIdentifier,
+    iosWidgets,
+    serverOrigin: serverOrigin.origin,
+    eas: { projectId: "68900550-5f37-4509-850a-94411a527534" },
+  },
 };
 
 export default config;

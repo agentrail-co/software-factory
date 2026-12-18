@@ -2,6 +2,12 @@ import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypt
 import { fail } from "./model.ts";
 export const sessionName = "sf_hosted_session",
   workspaceName = "sf_hosted_workspace";
+/** Constant-time comparison of two stored hash strings. */
+export function sameHash(a: string, b: string) {
+  const x = Buffer.from(a),
+    y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
 export function passwordHash(password: string) {
   const salt = randomBytes(16).toString("hex");
   return `${salt}.${scryptSync(password, salt, 64).toString("hex")}`;
@@ -78,8 +84,14 @@ export function security() {
         ? value
         : undefined;
     },
+    isHttps(req: Request) {
+      if (origin) return origin.protocol === "https:";
+      if (e.TRUST_PROXY === "1" && req.headers.get("x-forwarded-proto") === "https") return true;
+      return new URL(req.url).protocol === "https:";
+    },
     cookie(name: string, value: string, origin: string) {
-      return `${name}=${value ? `${value}.${sign(name, value)}` : ""}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${value ? 604800 : 0}${origin.startsWith("https:") ? "; Secure" : ""}`;
+      const secure = origin.startsWith("https:") || e.NODE_ENV === "production";
+      return `${name}=${value ? `${value}.${sign(name, value)}` : ""}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${value ? 604800 : 0}${secure ? "; Secure" : ""}`;
     },
   };
 }

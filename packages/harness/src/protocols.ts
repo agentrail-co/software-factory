@@ -394,6 +394,10 @@ export function piProtocol(options: PiProtocolOptions = {}): ExecProtocol {
     capabilities: PI_EXEC_CAPABILITIES,
     invocation({ spec, prompt, resumeSessionId }) {
       const args: string[] = ["--mode", "json", "-p", "--no-extensions", "--no-skills"];
+      const openAiProxy = isOpenAiProxy(spec);
+      // Restrict bare model IDs to the same provider as the proxy, even if several list them.
+      if (spec.modelProxy && spec.model && !spec.model.includes("/"))
+        args.push("--provider", openAiProxy ? "openai" : "anthropic");
       if (spec.model) args.push("--model", spec.model);
       if (options.thinking) args.push("--thinking", options.thinking);
       const toolArgs = piToolArgs(spec.permissions);
@@ -405,7 +409,6 @@ export function piProtocol(options: PiProtocolOptions = {}): ExecProtocol {
       for (const dir of iso?.pluginDirs ?? []) args.push("--skill", dir);
       if (resumeSessionId) args.push("--session", resumeSessionId);
 
-      const openAiProxy = isOpenAiProxy(spec);
       const env: Record<string, string> = {
         PI_SKIP_VERSION_CHECK: "1",
         PI_OFFLINE: "1",
@@ -527,7 +530,7 @@ export function cursorProtocol(): ExecProtocol {
 }
 
 function isOpenAiProxy(spec: SessionSpec): boolean {
-  if (spec.modelProxy && /\/openai(?:\/|$)/i.test(spec.modelProxy.baseUrl)) return true;
+  if (spec.modelProxy && /\/openai(?:\/v1)?\/?$/i.test(spec.modelProxy.baseUrl)) return true;
   return spec.model?.startsWith("openai/") === true;
 }
 

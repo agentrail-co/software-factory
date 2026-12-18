@@ -1,3 +1,5 @@
+import { Agent as HttpAgent, request as httpRequest } from "node:http";
+import { createConnection, type Socket } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   createModelProxy,
@@ -6,6 +8,7 @@ import {
   RunRegistry,
   serveProxy,
   type UsageRecord,
+  upstreamsFromEnv,
 } from "../src/index.ts";
 import { type FakeUpstream, sse, startFakeUpstream } from "./fake-upstream.ts";
 
@@ -64,6 +67,33 @@ function messages(
     body: JSON.stringify({ model: "claude-haiku-5-5", max_tokens: 100, messages: [], ...body }),
   });
 }
+
+describe("OpenAI upstream URLs", () => {
+  for (const suffix of ["", "/v1", "/v1/", "/gateway/v1/"]) {
+    it(`forwards chat completions with one version segment for a base ending in '${suffix}'`, async () => {
+      const token = await registry.issue(grant({ models: ["openai/qwen2.5-coder:7b"] }));
+      const handle = createModelProxy({
+        registry,
+        upstreams: upstreamsFromEnv({
+          OPENAI_API_KEY: REAL_OPENAI_KEY,
+          OPENAI_UPSTREAM_URL: upstream.url + suffix,
+        }),
+      });
+      const path = "/v1/chat/completions?trace=1";
+      const response = await handle(
+        new Request(`${proxy.url}/openai${path}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}` },
+          body: JSON.stringify({ model: "qwen2.5-coder:7b", max_tokens: 10, messages: [] }),
+        }),
+      );
+      expect(response.status).toBe(200);
+      expect(upstream.requests[0]?.url).toBe(
+        suffix.startsWith("/gateway") ? `/gateway${path}` : path,
+      );
+    });
+  }
+});
 
 describe("credential swap", () => {
   it("sends the real Anthropic key upstream and never the run token", async () => {
@@ -553,5 +583,98 @@ describe("registry", () => {
     await expect(registry.issue(grant())).rejects.toThrow();
     const other = await registry.issue(grant({ runId: "run-2" }));
     expect(other).not.toBe(token);
+  });
+});
+
+describe("client disconnects and keep-alive", () => {
+  it("aborts the upstream request when a client drops after sending a POST body", async () => {
+    const upstreamStarted = Promise.withResolvers<void>();
+    const upstreamAborted = Promise.withResolvers<void>();
+    upstream.respond(async (_req, res) => {
+      upstreamStarted.resolve();
+      const onClose = () => {
+        if (!res.writableFinished) upstreamAborted.resolve();
+      };
+      res.once("close", onClose);
+      res.socket?.once("close", onClose);
+      await upstreamAborted.promise;
+      if (!res.destroyed && !res.writableEnded) res.end();
+    });
+
+    const token = await registry.issue(grant({ budget: { maxTokens: 500 } }));
+    const payload = JSON.stringify({ model: "claude-haiku-5-5", max_tokens: 400, messages: [] });
+    const sock = createConnection(proxy.port, "127.0.0.1", () => {
+      sock.write(
+        `POST /anthropic/v1/messages HTTP/1.1\r\nHost: 127.0.0.1:${proxy.port}\r\nx-api-key: ${token}\r\ncontent-type: application/json\r\ncontent-length: ${Buffer.byteLength(payload)}\r\n\r\n${payload}`,
+      );
+    });
+    sock.on("error", () => {});
+
+    await upstreamStarted.promise;
+    await new Promise<void>((resolve) => {
+      sock.once("close", () => resolve());
+      sock.destroy();
+    });
+
+    await Promise.race([
+      upstreamAborted.promise,
+      new Promise<never>((_, reject) =>
+        setTimeout(
+          () => reject(new Error("upstream request was not aborted on client drop")),
+          2000,
+        ),
+      ),
+    ]);
+
+    for (let i = 0; i < 100 && records.length === 0; i += 1) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(records.at(-1)?.outcome).toBe("client_closed");
+    // Reservation was released so a new request fits within the 500-token budget.
+    expect(registry.reserve("run-1", "claude-haiku-5-5", 10, 400, "anthropic").ok).toBe(true);
+  });
+
+  it("does not accumulate socket close listeners across keep-alive requests", async () => {
+    const token = await registry.issue(grant());
+    const payload = JSON.stringify({ model: "claude-haiku-5-5", max_tokens: 10, messages: [] });
+    const serverSockets = new Set<Socket>();
+    proxy.server.on("connection", (socket) => serverSockets.add(socket));
+
+    const agent = new HttpAgent({ keepAlive: true, maxSockets: 1 });
+    try {
+      const counts: number[] = [];
+      for (let i = 0; i < 6; i += 1) {
+        await new Promise<void>((resolve, reject) => {
+          const req = httpRequest(
+            {
+              host: "127.0.0.1",
+              port: proxy.port,
+              path: "/anthropic/v1/messages",
+              method: "POST",
+              agent,
+              headers: {
+                "x-api-key": token,
+                "content-type": "application/json",
+                "content-length": String(Buffer.byteLength(payload)),
+              },
+            },
+            (res) => {
+              res.resume();
+              res.once("end", resolve);
+              res.once("error", reject);
+            },
+          );
+          req.once("error", reject);
+          req.end(payload);
+        });
+        await new Promise((r) => setTimeout(r, 5));
+        const maxListeners = Math.max(...[...serverSockets].map((s) => s.listenerCount("close")));
+        counts.push(maxListeners);
+      }
+      expect(serverSockets.size).toBe(1);
+      expect(counts.at(-1)).toBe(counts[0]);
+    } finally {
+      agent.destroy();
+    }
   });
 });

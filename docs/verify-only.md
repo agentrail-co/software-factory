@@ -14,11 +14,9 @@ There are three ways to run it:
 
 ## Set up a repository
 
-From a software-factory checkout (until release archives are published, define the shell function as the [README](../README.md) shows):
+Install the CLI (`curl -fsSL https://get.agentrail.co | sh`, `irm https://get.agentrail.co/install.ps1 | iex` on Windows, or `npm i -g agentrail-factory`; see [Install](../README.md#install)). To run from a source checkout instead, define the shell function the [README](../README.md#quickstart) shows.
 
 ```sh
-factory_root="$PWD"
-factory() { bun "$factory_root/packages/cli/src/bin.ts" "$@"; }
 cd /path/to/your-repo
 factory init --verify-only     # writes .factory/ with a verify workflow and gates
 factory baseline               # runs the command gates once on your current commit
@@ -58,7 +56,7 @@ factory gate run --base main --workflow verify.pull-request --json
 What it does (`runLocalGatePass` in [`packages/cli/src/gate.ts`](../packages/cli/src/gate.ts)):
 
 1. Resolves `--base` and `--head` (default `HEAD`) to commits with `git rev-parse`. Only committed changes are verified.
-2. Loads `.factory/` from your working tree with the same loader as `factory validate`. A missing or invalid `.factory/` stops the run with exit code 2.
+2. Loads `.factory/` as it is at the `--base` commit, with the same loader as `factory validate`, the way `--pr` mode does. A change can't weaken the gates it is checked against: edits to `.factory/` in the head or the working tree take effect once they are on the base branch, and the run prints a note when `.factory/` differs between the two commits. A base commit with a missing or invalid `.factory/` stops the run with exit code 2.
 3. Picks the workflow: `--workflow`, else the `workflow` of the first `github.pull_request` intake source, else `verify.pull-request`.
 4. Runs every gate that does not need GitHub or a model: `builtin.protected_paths`, `builtin.diff_limits`, `builtin.dedupe`, `builtin.changed_files_match_intent`, `policy`, `command` (tests, lint, type-check), `builtin.fail_to_pass` and `builtin.secret_scan`.
 5. Lists `builtin.required_checks`, `external_check` and `llm_judge` gates as `skipped` with the reason "requires a GitHub PR or judge model".
@@ -123,6 +121,7 @@ Execution gates (`command`, `fail_to_pass`) run inside your runner image, which 
 - Node/TypeScript: [`action/runner/Dockerfile.node`](../action/runner/Dockerfile.node)
 - Python: [`action/runner/Dockerfile.python`](../action/runner/Dockerfile.python)
 - Go: [`action/runner/Dockerfile.go`](../action/runner/Dockerfile.go)
+- Rust: [`action/runner/Dockerfile.rust`](../action/runner/Dockerfile.rust)
 - This repository's own CI image (Bun 1.4.5 and Node 24): [`action/runner/Dockerfile`](../action/runner/Dockerfile)
 
 ## In the web app

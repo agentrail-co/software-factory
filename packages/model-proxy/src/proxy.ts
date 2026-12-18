@@ -6,7 +6,7 @@ import { extractUsage, SseUsageTracker, totalTokens, ZERO_USAGE } from "./usage.
 type WebBody = NonNullable<ConstructorParameters<typeof Response>[0]>;
 
 export interface Upstream {
-  /** For example `https://api.anthropic.com`. No trailing path. */
+  /** For example `https://api.anthropic.com` or `http://127.0.0.1:11434/v1`. */
   baseUrl: string;
   /** The real key. It lives only in the proxy's memory. */
   apiKey: string;
@@ -380,7 +380,9 @@ export function createModelProxy(opts: ProxyOptions): (req: Request) => Promise<
     else headers.set("authorization", `Bearer ${upstream.apiKey}`);
 
     const abort = new AbortController();
-    req.signal.addEventListener("abort", () => abort.abort(), { once: true });
+    const onReqAbort = () => abort.abort();
+    if (req.signal.aborted) abort.abort();
+    else req.signal.addEventListener("abort", onReqAbort, { once: true });
 
     let finished = false;
     /**
@@ -397,6 +399,7 @@ export function createModelProxy(opts: ProxyOptions): (req: Request) => Promise<
     ): void => {
       if (finished) return;
       finished = true;
+      req.signal.removeEventListener("abort", onReqAbort);
       const answered = status >= 200 && status < 300;
       const charge = reservation
         ? chargeFor(reservation, answered && route.billable, reported, final)
@@ -405,9 +408,14 @@ export function createModelProxy(opts: ProxyOptions): (req: Request) => Promise<
       record({ ...base, model, status, outcome, streamed, ...charge });
     };
 
-    const target = `${upstream.baseUrl.replace(/(^|[^/])\/+$/, "$1")}${subPath}${url.search}`;
     let res: Response;
     try {
+      const target = new URL(upstream.baseUrl);
+      // Keep a gateway prefix, but let the allowed request path supply the API version.
+      let prefix = target.pathname.replace(/(^|[^/])\/+$/, "$1");
+      if (subPath.startsWith("/v1/")) prefix = prefix.replace(/\/v1$/, "");
+      target.pathname = prefix + subPath;
+      target.search = url.search;
       // Never follow redirects: a redirect would carry the real key to whatever host it names.
       const init: RequestInit = {
         method: req.method,
@@ -416,9 +424,9 @@ export function createModelProxy(opts: ProxyOptions): (req: Request) => Promise<
         redirect: "manual",
       };
       if (bodyBytes) init.body = bodyBytes as unknown as WebBody;
-      res = await doFetch(target, init);
+      res = await doFetch(target.href, init);
     } catch {
-      finish(502, "upstream_error", false, undefined, false);
+      finish(502, req.signal.aborted ? "client_closed" : "upstream_error", false, undefined, false);
       return jsonError(502, "api_error", "upstream unreachable");
     }
 
@@ -434,7 +442,19 @@ export function createModelProxy(opts: ProxyOptions): (req: Request) => Promise<
     }
 
     if (!isSse) {
-      const buf = new Uint8Array(await res.arrayBuffer());
+      let buf: Uint8Array;
+      try {
+        buf = new Uint8Array(await res.arrayBuffer());
+      } catch {
+        finish(
+          res.status,
+          req.signal.aborted ? "client_closed" : "upstream_error",
+          false,
+          undefined,
+          false,
+        );
+        return jsonError(502, "api_error", "upstream response failed");
+      }
       let usage: Usage | undefined;
       try {
         usage = extractUsage(provider, JSON.parse(new TextDecoder().decode(buf)));

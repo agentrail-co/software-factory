@@ -1,4 +1,11 @@
-import type { Actor, EventEnvelope, Principal, Stage, StageInstance } from "@agentrail/contracts";
+import type {
+  Actor,
+  Binding,
+  EventEnvelope,
+  Principal,
+  Stage,
+  StageInstance,
+} from "@agentrail/contracts";
 import type { Fact, Json } from "@agentrail/core";
 import { type ChangeStats, NO_CHANGE, scopeOf, UNKNOWN_CHANGE } from "../cel.ts";
 import type { CompiledWorkflow } from "../compile.ts";
@@ -41,6 +48,8 @@ export type DecisionContext = {
   reread?: boolean;
   /** The key of the command being decided: what a live guidance's id is made from. */
   key?: string;
+  /** The command's correlationId, mirrored onto synthetic events folded during decision. */
+  correlationId?: string;
   /** Core's lease rows as this command's transaction read them (P2-F77): live guidance reads them. */
   leases?: LeaseRows;
   waitClock?: import("../wait.ts").RunClock | undefined;
@@ -75,6 +84,7 @@ export function synthetic(m: DecisionContext, type: string, payload: unknown): E
     stream: m.stream,
     actor: m.actor,
     occurredAt: m.iso,
+    ...(m.correlationId === undefined ? {} : { correlationId: m.correlationId }),
     payload,
   };
 }
@@ -200,6 +210,15 @@ export function scope(m: DecisionContext, change?: ChangeStats | typeof UNKNOWN_
   const base = runScope(m.s, m.config, m.deps, change ?? changeStatsOf(m.s, m.deps, m.reread));
   const active = m.s.loop;
   return active ? loopScope(base, active.stage.id, active.iteration, active.withoutGain) : base;
+}
+
+/** Bindings are equal when they name the same artifacts with the same hashes, in any order. */
+export function sameBindings(a: readonly Binding[], b: readonly Binding[]): boolean {
+  if (a.length !== b.length) return false;
+  const key = (x: Binding) => `${x.name}\u0000${x.hash}`;
+  const left = a.map(key).sort();
+  const right = b.map(key).sort();
+  return left.every((k, i) => k === right[i]);
 }
 
 export const MIN_REASON = 10;
