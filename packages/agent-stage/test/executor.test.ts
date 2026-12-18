@@ -1844,6 +1844,7 @@ describe("failures", () => {
       [{ outputs: [{ name: "change", type: "git/change" }] }, "invalid_request"],
       [{ pushRef: "refs/heads/main", permissions: "workspace_write" }, "invalid_request"],
       [{ harness: "opencode" }, "harness_unknown"],
+      [{ harness: "aider" }, "invalid_request"],
       [
         { pool: { name: "cloud", spec: { providers: [{ type: "e2b", isolation: "microvm" }] } } },
         "no_sandbox_provider",
@@ -1853,6 +1854,18 @@ describe("failures", () => {
       const outcome = kind(await executor.run(triageRequest(overrides), hooks()), "failed");
       expect(outcome).toMatchObject({ retryable: false, error: { code } });
     }
+    const pattern = kind(
+      await executor.run(
+        implementRequest({
+          harness: "aider",
+          model: "openai/gpt-6.2*",
+          permissions: "workspace_write",
+        }),
+        hooks(),
+      ),
+      "failed",
+    );
+    expect(pattern.error.message).toContain("exact model");
     expect(provider.boxes).toHaveLength(0);
     expect(proxy.opened).toHaveLength(0);
   });
@@ -2503,6 +2516,64 @@ describe("runner setup", () => {
       expect.stringMatching(/^Runner setup ran 2 commands in \d+(\.\d)? s\.$/),
     ]);
     expectCleanedUp();
+  });
+
+  test("aider never starts on a checkout or HOME with config that can run commands", async () => {
+    const fake = await implementHarness(change);
+    const aider = () =>
+      implementRequest({
+        harness: "aider",
+        model: "anthropic/claude-sonnet-5-5",
+        permissions: "workspace_write",
+      });
+    const run = (setup: string[]) =>
+      createAgentStageExecutor(deps(fake.factory, { harnesses: { aider: fake.factory } })).run(
+        withSetup(aider(), setup),
+        hooks(),
+      );
+    for (const file of [".aider.conf.yml", ".env"]) {
+      const refused = kind(await run([`touch ${file}`]), "failed");
+      expect(refused).toMatchObject({ retryable: false, error: { code: "invalid_request" } });
+      expect(refused.error.message).toContain(`repo/${file}`);
+      const home = kind(await run([`touch ../run/home/${file}`]), "failed");
+      expect(home).toMatchObject({ retryable: false, error: { code: "invalid_request" } });
+      expect(home.error.message).toContain(`run/home/${file}`);
+    }
+    expect(await fake.recorded()).toHaveLength(0);
+    kind(await run(["true"]), "submitted");
+  });
+
+  test("an aider config check the sandbox can't run stops the turn but stays retryable", async () => {
+    const fake = await implementHarness(change);
+    const base = deps(fake.factory, { harnesses: { aider: fake.factory } });
+    const local = base.sandboxes.local;
+    if (!local) throw Error("Local sandbox fixture missing");
+    const create: typeof provider.create = async (spec) => {
+      const box = await provider.create(spec);
+      const wrapped: typeof box = Object.create(box);
+      wrapped.exec = async (argv, options) => {
+        if (argv.join(" ").includes(".aider.conf.yml")) throw Error("exec service down");
+        return box.exec(argv, options);
+      };
+      return wrapped;
+    };
+    const outcome = kind(
+      await createAgentStageExecutor({
+        ...base,
+        sandboxes: { local: { ...local, provider: { ...provider, create } } },
+      }).run(
+        implementRequest({
+          harness: "aider",
+          model: "anthropic/claude-sonnet-5-5",
+          permissions: "workspace_write",
+        }),
+        hooks(),
+      ),
+      "failed",
+    );
+    expect(outcome).toMatchObject({ retryable: true, error: { code: "sandbox_failed" } });
+    expect(outcome.error.message).toContain("exec service down");
+    expect(await fake.recorded()).toHaveLength(0);
   });
 
   test("a failing command ends the attempt, and the harness never starts", async () => {
