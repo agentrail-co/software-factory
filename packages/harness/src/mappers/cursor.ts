@@ -10,14 +10,17 @@
  * - `system` / `init` → `session.started`.
  * - `user` → nothing (the prompt echoed back).
  * - `assistant` with `timestamp_ms` and no `model_call_id` → `message.delta`
- *   (`--stream-partial-output`). The other two assistant shapes are duplicate
- *   flushes; the terminal `result.result` is the whole answer.
+ *   (`--stream-partial-output`). Contiguous deltas share one `messageId`.
+ *   A tool call starts the next id. The other assistant shapes are duplicate
+ *   flushes. A single response's `result.result` completes that same id.
+ *   Text already closed at a tool boundary is not repeated when `result`
+ *   still contains it; a result that is new text is its own message.
  * - `tool_call` `started` / `completed` → `tool.started` / `tool.completed`,
  *   plus `command.executed` or `file.changed` when the payload says so.
- *   `result.permissionDenied` is a denial, not a crash.
+ *   `result.permissionDenied` and `result.rejected` are denials, not successes.
  * - `result` → the terminal. `is_error` or subtype `error` fails the turn.
  *   The published result example has no usage object; a `usage` object is
- *   mapped when the CLI sends one.
+ *   mapped when the CLI sends one (camelCase, with snake_case as a fallback).
  *
  * None of this has been checked against a live `agent` process.
  */
@@ -47,7 +50,33 @@ export function createCursorStreamJsonMapper(options: CursorMapperOptions = {}):
   const askTool = options.askTool ?? "mcp__factory__ask";
   const outputLimit = options.outputLimit ?? 64 * 1024;
   const started = new Set<string>();
-  let deltaCount = 0;
+  let responseSeq = 0;
+  let open: { id: string; text: string } | undefined;
+  const parts: string[] = [];
+
+  const closeOpen = (events: HarnessEventBody[], replacement?: string): void => {
+    if (!open) return;
+    const text = replacement ?? open.text;
+    const messageId = open.id;
+    open = undefined;
+    parts.push(text);
+    if (!text) return;
+    events.push({ type: "message.completed", messageId, channel: "text", text });
+  };
+
+  /** The result string is the whole answer, or the last segment, so it is already on screen. */
+  const alreadyShown = (result: string): boolean => {
+    if (parts.length === 0) return false;
+    const last = parts[parts.length - 1];
+    if (last === result) return true;
+    let cursor = 0;
+    for (const part of parts) {
+      const at = result.indexOf(part, cursor);
+      if (at === -1) return false;
+      cursor = at + part.length;
+    }
+    return true;
+  };
 
   const known = (events: HarnessEventBody[], terminal?: Terminal): MappedRecord =>
     terminal ? { known: true, events, terminal } : { known: true, events };
@@ -77,10 +106,12 @@ export function createCursorStreamJsonMapper(options: CursorMapperOptions = {}):
     if (rec.timestamp_ms === undefined || rec.model_call_id !== undefined) return known([]);
     const text = messageText(rec.message);
     if (!text) return known([]);
-    deltaCount += 1;
-    return known([
-      { type: "message.delta", messageId: `delta#${deltaCount}`, channel: "text", text },
-    ]);
+    if (!open) {
+      responseSeq += 1;
+      open = { id: `assistant#${responseSeq}`, text: "" };
+    }
+    open.text += text;
+    return known([{ type: "message.delta", messageId: open.id, channel: "text", text }]);
   };
 
   const mapTool = (rec: Rec): MappedRecord => {
@@ -90,6 +121,7 @@ export function createCursorStreamJsonMapper(options: CursorMapperOptions = {}):
     if (!callId) return known([]);
     const named = toolName(call.key, call.args, askTool);
     const events: HarnessEventBody[] = [];
+    closeOpen(events);
     if (!started.has(callId)) {
       started.add(callId);
       events.push({
@@ -148,7 +180,7 @@ export function createCursorStreamJsonMapper(options: CursorMapperOptions = {}):
         resolution: {
           decision: "deny",
           decidedBy: "harness",
-          reason: "denied under the permission mode set at spawn",
+          reason: outcome.output,
         },
       });
     }
@@ -162,7 +194,14 @@ export function createCursorStreamJsonMapper(options: CursorMapperOptions = {}):
     const failed = rec.is_error === true || str(rec.subtype) === "error";
     const events: HarnessEventBody[] = [];
     if (text) {
-      events.push({ type: "message.completed", messageId: "result", channel: "text", text });
+      if (open && parts.length === 0) closeOpen(events, text);
+      else {
+        closeOpen(events);
+        if (!alreadyShown(text)) {
+          const messageId = parts.length === 0 ? "result" : `assistant#${++responseSeq}`;
+          events.push({ type: "message.completed", messageId, channel: "text", text });
+        }
+      }
     }
     const base = {
       ...(usage ? { usage } : {}),
@@ -252,7 +291,11 @@ function toolName(key: string, args: Rec, askTool: string): { name: string; kind
 function fileKindOf(key: string, success: Rec): FileChangeKind | undefined {
   if (key === "deleteToolCall") return "delete";
   if (key === "writeToolCall") return "add";
-  if (key === "editToolCall") return (num(success.linesRemoved) ?? 0) > 0 ? "update" : "add";
+  // `linesRemoved` counts diff lines, not whether the file existed. A new file's
+  // diff starts at `/dev/null`; anything else is an edit of an existing file.
+  if (key === "editToolCall") {
+    return (str(success.diffString) ?? "").includes("--- /dev/null") ? "add" : "update";
+  }
   return undefined;
 }
 
@@ -285,6 +328,14 @@ function toolOutcome(
       exitCode: null,
     };
   }
+  if (result.rejected !== undefined) {
+    const reason = isRecord(result.rejected) ? str(result.rejected.reason) : str(result.rejected);
+    return {
+      status: "denied",
+      output: reason ?? "tool call rejected",
+      exitCode: null,
+    };
+  }
   const success = isRecord(result.success) ? result.success : {};
   const exitCode = num(success.exitCode) ?? null;
   const path = str(success.path) ?? str(args.path);
@@ -313,19 +364,27 @@ function toolOutput(key: string, success: Rec): string {
   return str(success.content) ?? str(success.resultForModel) ?? "";
 }
 
-/** `input_tokens` is the uncached count; cache reads and writes are added in, as with Claude. */
+function usageNum(usage: Rec, keys: readonly string[]): number | undefined {
+  for (const key of keys) {
+    const value = num(usage[key]);
+    if (value !== undefined) return value;
+  }
+  return undefined;
+}
+
+/** Live `stream-json` usage is camelCase. Snake_case is accepted so older samples still count. Cache reads and writes are added into the input total, as with Claude. */
 export function cursorUsage(usage: Rec): Usage | undefined {
-  const input = num(usage.input_tokens);
-  const output = num(usage.output_tokens);
+  const input = usageNum(usage, ["inputTokens", "input_tokens"]);
+  const output = usageNum(usage, ["outputTokens", "output_tokens"]);
   if (input === undefined && output === undefined) return undefined;
-  const cacheRead = num(usage.cache_read_input_tokens) ?? 0;
-  const cacheWrite = num(usage.cache_creation_input_tokens) ?? 0;
+  const cacheRead = usageNum(usage, ["cacheReadTokens", "cache_read_input_tokens"]) ?? 0;
+  const cacheWrite = usageNum(usage, ["cacheWriteTokens", "cache_creation_input_tokens"]) ?? 0;
   return {
     inputTokens: (input ?? 0) + cacheRead + cacheWrite,
     outputTokens: output ?? 0,
     cacheReadTokens: cacheRead,
     cacheWriteTokens: cacheWrite,
-    reasoningTokens: num(usage.reasoning_tokens) ?? 0,
+    reasoningTokens: usageNum(usage, ["reasoningTokens", "reasoning_tokens"]) ?? 0,
   };
 }
 

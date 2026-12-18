@@ -237,6 +237,7 @@ describe("exec driver: what the harness process receives", () => {
     ]);
     expect(one?.args).toEqual(expect.arrayContaining(["--model", "composer-1"]));
     expect(one?.args).not.toContain("--force");
+    expect(one?.args).toContain("--disable-project-configs");
     expect(one?.args).toContain("--approve-mcps");
     expect(one?.args).not.toContain("--resume");
     expect(one?.prompt).toBe(scenario.turns[0]?.prompt);
@@ -246,6 +247,21 @@ describe("exec driver: what the harness process receives", () => {
       CURSOR_API_KEY: MODEL_PROXY_PLACEHOLDER_KEY,
       NO_OPEN_BROWSER: "1",
     });
+    await started.value.close();
+  });
+
+  it("Cursor: disables project configs and does not approve MCP without run-owned servers", async () => {
+    const record = join(dir, "record.jsonl");
+    const driver = fakeDriver(cursorProtocol(), "cursor/simple", { FAKE_HARNESS_RECORD: record });
+    const started = await driver.start(spec());
+    if (!started.ok) throw new Error(started.error.message);
+    const scenario = fixtureScenario("cursor/simple");
+    expect((await runOneTurn(started.value, scenario.turns[0]?.prompt ?? "")).result.status).toBe(
+      "completed",
+    );
+    const [one] = recorded(record);
+    expect(one?.args).toContain("--disable-project-configs");
+    expect(one?.args).not.toContain("--approve-mcps");
     await started.value.close();
   });
 });

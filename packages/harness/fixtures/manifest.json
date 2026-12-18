@@ -600,7 +600,7 @@
       "source": "Synthetic fixture built from https://cursor.com/docs/cli/reference/output-format (read 2026-12-15). editToolCall and shellToolCall follow the documented tool_call wrapper.",
       "harnessVersion": "unknown",
       "sessionId": "c0a1b2c3-d4e5-4678-9abc-def012345678",
-      "notes": "An edit (new file: linesRemoved 0) and a shell command that exits 0.",
+      "notes": "An edit of an existing file (no /dev/null diff header, so the change is an update) and a shell command that exits 0.",
       "turns": [
         {
           "prompt": "Add a slugify helper.",

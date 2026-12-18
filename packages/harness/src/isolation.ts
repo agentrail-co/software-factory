@@ -207,7 +207,9 @@ export function isolatedLayout(harness: HarnessKind, input: IsolatedLayoutInput)
         { path: mcpConfigPath, content: `${JSON.stringify({ mcpServers })}\n` },
       ],
       env: { HOME: home, CURSOR_CONFIG_DIR: configDir },
-      isolation: { configDir, mcpConfigPath },
+      // mcpConfigPath is set only when this run configured servers, so the
+      // driver can pass `--approve-mcps` for those and not for a repo mcp.json.
+      isolation: servers.length > 0 ? { configDir, mcpConfigPath } : { configDir },
     };
   }
   // Claude Code, and the fake harness, which follows Claude's layout.
@@ -233,7 +235,11 @@ export function isolatedLayout(harness: HarnessKind, input: IsolatedLayoutInput)
   };
 }
 
-/** Claude Code permission rules, rewritten as Cursor's Shell/Read/Write/Mcp tokens. */
+/**
+ * Claude Code permission rules, rewritten as Cursor's Shell/Read/Write/WebFetch/Mcp tokens.
+ * Glob, Grep, and LS are reads. A name Cursor has no token for is omitted: the CLI
+ * cannot enforce it, and inventing a broader rule would allow or deny the wrong tool.
+ */
 function cursorRules(rules: readonly string[]): string[] {
   const out: string[] = [];
   for (const rule of rules) {
@@ -250,7 +256,8 @@ function cursorRule(rule: string): string | undefined {
   const lower = name.toLowerCase();
   const wrap = (token: string) => (spec !== undefined && spec !== "" ? `${token}(${spec})` : token);
   if (lower === "bash" || lower === "shell") return wrap("Shell");
-  if (lower === "read") return wrap("Read");
+  if (lower === "read" || lower === "glob" || lower === "grep" || lower === "ls")
+    return wrap("Read");
   if (lower === "write" || lower === "edit" || lower === "multiedit") return wrap("Write");
   if (lower === "webfetch" || lower === "websearch") return wrap("WebFetch");
   if (name.startsWith("mcp__")) {

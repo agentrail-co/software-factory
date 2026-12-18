@@ -272,8 +272,8 @@ describe("isolatedLayout", () => {
       mcpServers: { factory: "http://127.0.0.1:9/mcp" },
       permissions: {
         mode: "allowlist",
-        allowTools: ["Read", "Bash(npm test)", "mcp__factory__ask"],
-        denyTools: ["WebFetch"],
+        allowTools: ["Read", "Glob", "Bash(npm test)", "mcp__factory__ask"],
+        denyTools: ["WebFetch", "Grep"],
         onDenied: "continue",
       },
     });
@@ -290,7 +290,7 @@ describe("isolatedLayout", () => {
       approvalMode: "allowlist",
       permissions: {
         allow: ["Read", "Shell(npm test)", "Mcp(factory:ask)"],
-        deny: ["WebFetch"],
+        deny: ["WebFetch", "Read"],
       },
     });
     expect(files["/w/run/cursor/mcp.json"]).toEqual({

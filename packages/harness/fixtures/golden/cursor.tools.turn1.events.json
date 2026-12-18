@@ -37,7 +37,7 @@
     "type": "file.changed",
     "callId": "toolu_edit_1",
     "path": "src/slug.ts",
-    "kind": "add",
+    "kind": "update",
     "seq": 5,
     "turn": 1
   },

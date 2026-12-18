@@ -505,6 +505,11 @@ export function cursorProtocol(): ExecProtocol {
       // `--force` applies edits and allows commands unless a deny rule says no.
       // Allowlist mode leaves it off: print mode then proposes edits and does not apply them.
       if (spec.permissions.mode === "sandbox-boundary") args.push("--force");
+      // A run-owned config dir must not inherit the repo's `.cursor/cli.json`
+      // or `.cursor/mcp.json` (ADR-0002). `--trust` only trusts the workspace.
+      if (spec.isolation?.configDir) args.push("--disable-project-configs");
+      // `--approve-mcps` auto-approves every server the CLI loads. Pass it only
+      // for the factory's own servers, never because an mcp.json path merely exists.
       if (spec.isolation?.mcpConfigPath) args.push("--approve-mcps");
       if (resumeSessionId) args.push("--resume", resumeSessionId);
       const env: Record<string, string> = { NO_OPEN_BROWSER: "1" };
