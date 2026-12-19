@@ -1,7 +1,15 @@
 import { allowedOutboundUrl } from "@agentrail/net/outbound";
 import { outboundTransport } from "@agentrail/net/outbound-transport";
 import type { ForgeBinding, ForgeIdentity } from "../contract.ts";
-import { array, ForgeHttpError, type JsonObject, object, str } from "../http.ts";
+import {
+  array,
+  ForgeHttpError,
+  type JsonObject,
+  object,
+  readForgeJson,
+  resolveMaxResponseBytes,
+  str,
+} from "../http.ts";
 
 export type ForgejoRelayRequest = {
   binding: Readonly<ForgeBinding>;
@@ -17,6 +25,8 @@ export type ForgejoConnection = {
   draftPrefixes?: readonly string[];
   /** Resolve immutable provider identities against the configured directory. */
   isLinkedReviewer?: (actor: Extract<ForgeIdentity, { kind: "forgejo" }>) => boolean;
+  /** Maximum JSON response body size in bytes (default 8 MiB). */
+  maxResponseBytes?: number;
 } & (
   | {
       transport?: { kind: "direct" };
@@ -45,8 +55,14 @@ export function forgejoHttp(options: ForgejoConnection, binding: Readonly<ForgeB
   )
     throw Error("Invalid Forgejo repository binding");
   const repoPath = `/api/v1/repos/${binding.repo}`;
+  const maxResponseBytes = resolveMaxResponseBytes(options.maxResponseBytes);
 
-  async function request(path: string, signal?: AbortSignal, method = "GET", body?: JsonObject) {
+  async function openRequest(
+    path: string,
+    signal?: AbortSignal,
+    method = "GET",
+    body?: JsonObject,
+  ) {
     signal?.throwIfAborted();
     const url = new URL(path ? `${repoPath}/${path}` : repoPath, origin);
     if (
@@ -57,8 +73,10 @@ export function forgejoHttp(options: ForgejoConnection, binding: Readonly<ForgeB
       throw Error("Forgejo request escaped the bound repository");
 
     let response: Response;
+    let effectiveSignal = signal;
     if (transport?.kind === "byo_worker_relay") {
       const relaySignal = AbortSignal.timeout(15_000);
+      effectiveSignal = signal ? AbortSignal.any([signal, relaySignal]) : relaySignal;
       response = await transport.send(
         {
           binding,
@@ -67,7 +85,7 @@ export function forgejoHttp(options: ForgejoConnection, binding: Readonly<ForgeB
           redirect: "error",
           ...(body && { body }),
         },
-        signal ? AbortSignal.any([signal, relaySignal]) : relaySignal,
+        effectiveSignal,
       );
     } else {
       if (!("credential" in options)) throw Error("Missing Forgejo credential provider");
@@ -85,23 +103,33 @@ export function forgejoHttp(options: ForgejoConnection, binding: Readonly<ForgeB
       });
     }
     if (!response.ok || response.redirected) {
-      await response.body?.cancel();
+      void response.body?.cancel().catch(() => {});
       if (response.redirected || (response.status >= 300 && response.status < 400))
         throw Error("Forgejo outbound redirect refused");
       throw new ForgeHttpError(response.status);
     }
-    return response;
+    return { response, effectiveSignal };
+  }
+
+  async function request(path: string, signal?: AbortSignal, method = "GET", body?: JsonObject) {
+    return (await openRequest(path, signal, method, body)).response;
   }
 
   async function data(path: string, signal?: AbortSignal, method?: string, body?: JsonObject) {
-    return object(await (await request(path, signal, method, body)).json());
+    const { response, effectiveSignal } = await openRequest(path, signal, method, body);
+    return object(await readForgeJson(response, maxResponseBytes, effectiveSignal));
   }
 
   const pageSize = 50;
   async function page(path: string, number: number, signal?: AbortSignal) {
     const sep = path.includes("?") ? "&" : "?";
-    const response = await request(`${path}${sep}limit=${pageSize}&page=${number}`, signal);
-    const items = array(await response.json()).map(object);
+    const { response, effectiveSignal } = await openRequest(
+      `${path}${sep}limit=${pageSize}&page=${number}`,
+      signal,
+    );
+    const items = array(await readForgeJson(response, maxResponseBytes, effectiveSignal)).map(
+      object,
+    );
     const rawTotal = response.headers.get("x-total-count");
     const total = rawTotal !== null && /^\d+$/.test(rawTotal) ? Number(rawTotal) : undefined;
     // The provider link signals continuation. Build the next request locally.

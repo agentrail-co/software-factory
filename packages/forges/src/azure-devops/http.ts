@@ -1,6 +1,15 @@
 import { createOutboundTransport } from "@agentrail/net/outbound-transport";
 import type { ForgeBinding, ForgeChange } from "../contract.ts";
-import { array, bind, ForgeHttpError, type JsonObject, object, str } from "../http.ts";
+import {
+  array,
+  bind,
+  ForgeHttpError,
+  type JsonObject,
+  object,
+  readForgeJson,
+  resolveMaxResponseBytes,
+  str,
+} from "../http.ts";
 
 export type AzureDevOpsScope = {
   /** Configured organization (Services) or collection (Server) URL segment. */
@@ -39,6 +48,8 @@ export type AzureDevOpsConnection = {
   reviewVotesReset?: (change: ForgeChange, signal?: AbortSignal) => Promise<boolean>;
   mergeFence?: AzureDevOpsMergeFence;
   requiredStatuses?: readonly { genre: string; name: string; publisherId: string }[];
+  /** Maximum JSON response body size in bytes (default 8 MiB). */
+  maxResponseBytes?: number;
 } & (
   | { relay: AzureDevOpsRelay; credential?: never; auth?: never }
   | { relay?: never; credential: Credential; auth?: "pat" | "bearer" }
@@ -74,6 +85,7 @@ export function azureHttp(
   const relay = options.relay && { ...options.relay, endpoint: new URL(options.relay.endpoint) };
   if (relay) str(relay.connectionId);
   const send = createOutboundTransport(transportOptions);
+  const maxResponseBytes = resolveMaxResponseBytes(options.maxResponseBytes);
 
   async function request(
     path: string,
@@ -120,11 +132,11 @@ export function azureHttp(
       ...(payload && { body: JSON.stringify(payload) }),
     });
     if (!response.ok) {
-      await response.body?.cancel();
+      void response.body?.cancel().catch(() => {});
       throw new ForgeHttpError(response.status);
     }
     return {
-      body: (await response.json()) as unknown,
+      body: await readForgeJson(response, maxResponseBytes, signal),
       continuation: response.headers.get("x-ms-continuationtoken") ?? undefined,
     };
   }

@@ -7,7 +7,68 @@ export type ForgeConnection = {
   binding: ForgeBinding;
   credential: (signal?: AbortSignal) => string | Promise<string>;
   fetch?: (url: URL, init: RequestInit) => Promise<Response>;
+  /** Maximum JSON response body size in bytes (default 8 MiB). */
+  maxResponseBytes?: number;
 };
+
+const DEFAULT_MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+const INITIAL_BUFFER_BYTES = 4096;
+
+export function resolveMaxResponseBytes(limit = DEFAULT_MAX_RESPONSE_BYTES): number {
+  if (!Number.isSafeInteger(limit) || limit < 1) {
+    throw Error("maxResponseBytes must be a positive integer");
+  }
+  return limit;
+}
+
+/** Reads and parses at most `limit` bytes of JSON, cancelling stalled or oversized streams promptly. */
+export async function readForgeJson(
+  response: Response,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  if (signal?.aborted) {
+    void response.body?.cancel().catch(() => {});
+    throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  }
+  const declared = Number(response.headers.get("content-length") ?? NaN);
+  if (Number.isFinite(declared) && declared > limit) {
+    // Start cancellation without awaiting so cloned responses never hang waiting on sibling branches.
+    void response.body?.cancel().catch(() => {});
+    throw Error(`Forge response exceeded ${limit} bytes`);
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return JSON.parse("");
+  let buffer = new Uint8Array(Math.min(limit, INITIAL_BUFFER_BYTES));
+  let size = 0;
+  const onAbort = () => {
+    void reader.cancel().catch(() => {});
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      const nextSize = size + value.byteLength;
+      if (nextSize > limit) {
+        void reader.cancel().catch(() => {});
+        throw Error(`Forge response exceeded ${limit} bytes`);
+      }
+      if (nextSize > buffer.byteLength) {
+        const grown = new Uint8Array(Math.min(limit, Math.max(buffer.byteLength * 2, nextSize)));
+        grown.set(buffer.subarray(0, size));
+        buffer = grown;
+      }
+      buffer.set(value, size);
+      size = nextSize;
+    }
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+  }
+  return JSON.parse(new TextDecoder().decode(buffer.subarray(0, size)));
+}
 
 export class ForgeHttpError extends Error {
   readonly status: number;
@@ -115,6 +176,7 @@ export function http(
 ) {
   const root = new URL(urlRoot);
   const fetcher = options.fetch ?? createOutboundTransport();
+  const maxResponseBytes = resolveMaxResponseBytes(options.maxResponseBytes);
   async function request(path: string, params: RequestOptions = {}, pinnedPath?: string) {
     const url = new URL(path, root);
     if (
@@ -140,13 +202,15 @@ export function http(
       ...(params.body && { body: JSON.stringify(params.body) }),
       redirect: "error",
     });
-    if (!response.ok && !(response.status === 304 && params.etag))
+    if (!response.ok && !(response.status === 304 && params.etag)) {
+      void response.body?.cancel().catch(() => {});
       throw new ForgeHttpError(response.status);
+    }
     return { response, url };
   }
   async function data(path: string, params?: RequestOptions) {
     const { response } = await request(path, params);
-    return object(await response.json());
+    return object(await readForgeJson(response, maxResponseBytes, params?.signal));
   }
   async function page(
     path: string,
@@ -154,8 +218,11 @@ export function http(
     pinnedPath?: string,
   ): Promise<ForgePage> {
     const { response, url } = await request(path, params, pinnedPath);
-    if (response.status === 304) return { items: [], unchanged: true };
-    const payload: unknown = await response.json();
+    if (response.status === 304) {
+      void response.body?.cancel().catch(() => {});
+      return { items: [], unchanged: true };
+    }
+    const payload: unknown = await readForgeJson(response, maxResponseBytes, params.signal);
     const etag = response.headers.get("etag");
     let next: string | undefined;
     if (auth === "PRIVATE-TOKEN") {
