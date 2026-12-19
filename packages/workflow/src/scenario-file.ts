@@ -5,9 +5,17 @@
  * so a scenario one accepts the other accepts too.
  */
 import { parse } from "yaml";
+import type { CompiledWorkflow } from "./compile.ts";
 import type { TriageResult } from "./contract.ts";
+import { branchName, widthOf } from "./fanout.ts";
+import { executionStages } from "./loop.ts";
 import { isRec } from "./overlay.ts";
-import type { AgentScript, EffectScript, GateScript } from "./scripted.ts";
+import {
+  type AgentScript,
+  type EffectScript,
+  type GateScript,
+  SIMULATED_EFFECTORS,
+} from "./scripted.ts";
 import type { Scenario, ScriptedDecision } from "./simulate.ts";
 
 const GATE_OUTCOMES = ["satisfied", "failed", "error", "inconclusive"] as const;
@@ -175,6 +183,49 @@ export function parseScenario(text: string): Parsed<Scenario> {
   }
 
   return errors.length > 0 ? { ok: false, error: errors } : { ok: true, value: out };
+}
+
+/**
+ * What a scenario names that the simulated workflow doesn't have, as `parseScenario` words its
+ * problems: an `approvals` key that isn't an approval stage, an `agents` key that isn't an agent
+ * stage (or a fanout's `<stage>.<branch>`), an `effects` key that isn't an effector the simulation
+ * runs, a `gates` entry's `gate` that isn't one of the workflow's gates. A name that matches
+ * nothing is never used, so the default would apply (approve, submit, succeed, pass) and a
+ * scripted failure would simulate as a success. Empty when every name is one the run can use.
+ */
+export function checkScenario(workflow: CompiledWorkflow, scenario: Scenario): string[] {
+  const problems: string[] = [];
+  const named = `${workflow.pin.name}@${workflow.pin.version}`;
+  const stages = executionStages(workflow.definition.spec.stages);
+  const ids = (kind: string) => stages.filter((s) => s.kind === kind).map((s) => s.id);
+  const approvals = ids("approval");
+  const agents = [
+    ...ids("agent"),
+    ...stages.flatMap((s) =>
+      s.kind === "fanout"
+        ? [s.id, ...Array.from({ length: widthOf(s) }, (_, i) => `${s.id}.${branchName(i)}`)]
+        : [],
+    ),
+  ];
+  const gates = Object.keys(workflow.gates);
+  const known = (names: readonly string[]) => (names.length > 0 ? list(names) : "it has none");
+
+  for (const key of Object.keys(scenario.approvals ?? {}))
+    if (!approvals.includes(key))
+      problems.push(`approvals.${key}: not an approval stage of ${named} (${known(approvals)})`);
+  for (const key of Object.keys(scenario.agents ?? {}))
+    if (!agents.includes(key))
+      problems.push(`agents.${key}: not an agent stage of ${named} (${known(agents)})`);
+  for (const key of Object.keys(scenario.effects ?? {}))
+    if (!SIMULATED_EFFECTORS.includes(key))
+      problems.push(
+        `effects.${key}: not an effector a simulation runs (${list(SIMULATED_EFFECTORS)})`,
+      );
+  (scenario.gates ?? []).forEach((g, i) => {
+    if (typeof g === "object" && g.gate !== undefined && !gates.includes(g.gate))
+      problems.push(`gates[${i}].gate: ${g.gate} is not a gate of ${named} (${known(gates)})`);
+  });
+  return problems;
 }
 
 // ---------------------------------------------------------------------------------------------

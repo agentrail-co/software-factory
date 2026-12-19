@@ -134,6 +134,9 @@ simulate options:
                            answers:   answers to the agents' questions, in order
                            effects:   per effector, one entry per try: ok, fail, retryable
                            change:    { paths: [...], lines_changed: 120, files_changed: 4 }
+                         A stage or gate it names that the workflow doesn't have, or an effector
+                         a simulation doesn't run, is refused (agents also take a fanout's
+                         <stage id>.<branch>).
                          Without one: triage says low risk, every gate passes, every approval
                          approves and every effect succeeds.
   --json                 Print the result as JSON: { ok, workflow, workItem, status, reason, path,
