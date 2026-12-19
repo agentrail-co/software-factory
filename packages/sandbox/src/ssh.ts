@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { noCapabilities, SandboxError, type SandboxProvider } from "./index.ts";
 import { referenceProvider, rejectHostResources } from "./reference.ts";
-import { capture, shellQuote } from "./transport.ts";
+import { capture, PYTHON_VERSION_CHECK, shellQuote } from "./transport.ts";
 
 export type SshOptions = {
   host: string;
@@ -89,7 +89,7 @@ export function createSshProvider(options: SshOptions): SandboxProvider {
     async provision(id, spec) {
       rejectHostResources(spec);
       const root = posix.join(parent, `sf-p0-06-${id}`);
-      await capture(invoke(["python3", "-c", "import sys; assert sys.version_info >= (3, 12)"]));
+      await capture(invoke(PYTHON_VERSION_CHECK));
       await capture(invoke(["mkdir", "-m", "700", "--", root]));
       const ports = new Map<number, Promise<URL>>();
       const controller = new AbortController();

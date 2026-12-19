@@ -16,7 +16,7 @@ import {
 import { noCapabilities, SandboxError, type SandboxProvider, type SandboxSpec } from "./index.ts";
 import { type DockerPreview, prepareDockerPreview, previewNamespace } from "./preview.ts";
 import { positiveNumber, referenceProvider, unsupported } from "./reference.ts";
-import { capture, TRANSPORT_TIMEOUT_MS } from "./transport.ts";
+import { capture, PYTHON_VERSION_CHECK, TRANSPORT_TIMEOUT_MS } from "./transport.ts";
 
 /** Baseline flags. A provider with a resolver also advertises secretInjection. */
 export const dockerCapabilities = Object.freeze({
@@ -368,11 +368,7 @@ export function createDockerProvider(options: {
           preview = undefined;
           await startWorkload(undefined);
         }
-        await capture(
-          invoke(["python3", "-c", "import sys; assert sys.version_info >= (3, 12)"], {
-            stdin: false,
-          }),
-        );
+        await capture(invoke(PYTHON_VERSION_CHECK, { stdin: false }));
         await capture(invoke(["mkdir", "-m", "700", root], { stdin: false }));
         // The gateway lease begins after a potentially slow sandbox image pull.
         await activate?.();

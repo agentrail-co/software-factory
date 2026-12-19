@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { noCapabilities, SandboxError, type SandboxProvider } from "./index.ts";
 import { referenceProvider, rejectHostResources } from "./reference.ts";
-import { capture } from "./transport.ts";
+import { capture, PYTHON_VERSION_CHECK } from "./transport.ts";
 
 // Docker Desktop also returns a loopback URL. Keep the local provider's provenance
 // on the URL object passed from sandbox.expose to the worker's publisher.
@@ -29,10 +29,8 @@ export function createLocalProvider(
           "Local isolation needs a POSIX host and does not run on Windows. Use Docker isolation, or run inside WSL.",
         );
       rejectHostResources(spec);
-      await capture({
-        command: "python3",
-        args: ["-c", "import sys; assert sys.version_info >= (3, 12)"],
-      });
+      const [command, ...args] = PYTHON_VERSION_CHECK;
+      await capture({ command, args });
       const root = await mkdtemp(join(await realpath(tmpdir()), "sf-p0-06-local-"));
       return {
         root,

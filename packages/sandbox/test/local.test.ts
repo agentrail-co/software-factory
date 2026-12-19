@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { noCapabilities } from "@agentrail/sandbox";
 import { createLocalProvider } from "@agentrail/sandbox/local";
 import { sandboxConformance } from "@agentrail/sandbox/testkit";
@@ -33,6 +37,36 @@ it("reads at most the requested prefix and refuses oversized listings", async ()
     expect(await box.files.list(".", 100)).toEqual(["sample"]);
   } finally {
     await box.destroy();
+  }
+});
+
+it("names the Python it found when the host python3 is older than 3.12", async () => {
+  const real = execFileSync("python3", ["-c", "import sys; print(sys.executable)"], {
+    encoding: "utf8",
+  }).trim();
+  const bin = mkdtempSync(join(tmpdir(), "sf-old-python-"));
+  // A python3 that reports 3.9.6 and runs the given -c code.
+  const fake = `import sys; sys.version_info = (3, 9, 6); sys.version = "3.9.6"; exec(sys.argv[1])`;
+  writeFileSync(join(bin, "python3"), `#!/bin/sh\nexec "${real}" -c '${fake}' "$2"\n`, {
+    mode: 0o755,
+  });
+  // A child process, because the provider reads PATH when its module loads.
+  const local = join(import.meta.dirname, "..", "src", "local.ts");
+  const script = `import { createLocalProvider } from ${JSON.stringify(local)};
+await createLocalProvider().create({ ttlMs: 30_000 }).then(
+  (box) => box.destroy(),
+  (error) => console.log(error.message),
+);`;
+  try {
+    const out = execFileSync("bun", ["-e", script], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+    });
+    expect(out.trim()).toBe(
+      "Sandbox transport operation failed: Python 3.12+ required, found 3.9.6",
+    );
+  } finally {
+    rmSync(bin, { recursive: true });
   }
 });
 

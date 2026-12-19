@@ -17,6 +17,7 @@ const no = { ok: false, stdout: "" };
 const healthy: DoctorProbes = {
   git: (args) => (args[0] === "remote" ? ok("origin\n") : ok()),
   docker: () => ok(),
+  python: () => ok("Python 3.12.4\n"),
   env: { GITHUB_TOKEN: TOKEN, ANTHROPIC_API_KEY: TOKEN },
 };
 
@@ -35,7 +36,7 @@ describe("factory doctor", () => {
   it("passes on a healthy setup", async () => {
     const outcome = await doctor(fixture("valid-minimal"));
     expect(outcome.code).toBe(0);
-    expect(outcome.stdout).toContain("factory doctor: ok. 6 passed, 0 warnings, 0 failed.");
+    expect(outcome.stdout).toContain("factory doctor: ok. 7 passed, 0 warnings, 0 failed.");
     expect(outcome.stdout).not.toContain("hint:");
   });
 
@@ -83,6 +84,22 @@ describe("factory doctor", () => {
     );
   });
 
+  it("warns when python3 is missing or older than 3.12, which --isolation local needs", async () => {
+    for (const [python, message] of [
+      [ok("Python 3.9.6\n"), "python3 is 3.9.6"],
+      [no, "python3 isn't on PATH"],
+    ] as const) {
+      const outcome = await doctor(fixture("valid-minimal"), ["--json"], { python: () => python });
+      expect(outcome.code).toBe(0);
+      expect((JSON.parse(outcome.stdout) as DoctorReport).checks).toContainEqual({
+        id: "python",
+        status: "warn",
+        message: expect.stringContaining(message),
+        hint: expect.stringContaining("Python 3.12"),
+      });
+    }
+  });
+
   it("prints the report as JSON, without credential values", async () => {
     const outcome = await doctor(fixture("valid-minimal"), ["--json"], {
       env: { GITHUB_TOKEN: TOKEN },
@@ -93,7 +110,7 @@ describe("factory doctor", () => {
     expect(report).toMatchObject({
       ok: true,
       verifyOnly: false,
-      summary: { pass: 5, warn: 1, fail: 0 },
+      summary: { pass: 6, warn: 1, fail: 0 },
     });
     expect(report.checks.find((c) => c.id === "model-credentials")).toEqual({
       id: "model-credentials",
@@ -110,7 +127,13 @@ describe("factory doctor", () => {
     expect(outcome.code).toBe(0);
     const report = JSON.parse(outcome.stdout) as DoctorReport;
     expect(report.verifyOnly).toBe(true);
-    expect(report.checks.map((c) => c.id)).toEqual(["git", "git-remote", "config", "docker"]);
+    expect(report.checks.map((c) => c.id)).toEqual([
+      "git",
+      "git-remote",
+      "config",
+      "docker",
+      "python",
+    ]);
   });
 
   it("rejects a wrong command line and is listed in the usage", async () => {

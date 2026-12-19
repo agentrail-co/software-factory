@@ -1,6 +1,7 @@
 /**
  * `factory doctor`: preflight checks for what otherwise fails in the middle of `factory up` or
- * `factory gate run`: the Git repository, `.factory/`, Docker and its runner images, credentials.
+ * `factory gate run`: the Git repository, `.factory/`, Docker and its runner images, Python,
+ * credentials.
  * It reads only; the commands it runs are behind `DoctorProbes`, so tests need no git or Docker.
  */
 import { spawnSync } from "node:child_process";
@@ -20,6 +21,8 @@ export interface ProbeResult {
 export interface DoctorProbes {
   git: (args: string[], cwd: string) => ProbeResult;
   docker: (args: string[]) => ProbeResult;
+  /** `python3 --version`. */
+  python: () => ProbeResult;
   env: NodeJS.ProcessEnv;
 }
 
@@ -81,6 +84,7 @@ export function defaultDoctorProbes(): DoctorProbes {
   return {
     git: (args, cwd) => spawnProbe("git", args, cwd, gitProbeEnv(process.env)),
     docker: (args) => spawnProbe("docker", args),
+    python: () => spawnProbe("python3", ["--version"]),
     env: process.env,
   };
 }
@@ -192,7 +196,18 @@ export async function doctor(
       }
   }
 
-  // 4. Credentials: whether they are set, never their values. Verify-only mode needs neither.
+  // 4. Python 3.12+, which `--isolation local` runs gate commands with. Docker isolation doesn't.
+  const python = probes.python();
+  const [, version, major, minor] = /Python ((\d+)\.(\d+)\S*)/.exec(python.stdout) ?? [];
+  const pythonHint =
+    "Install Python 3.12 or newer first on PATH for `--isolation local`. The default Docker isolation doesn't need it.";
+  if (!python.ok || version === undefined)
+    add("python", "warn", "python3 isn't on PATH", pythonHint);
+  else if (Number(major) * 100 + Number(minor) < 312)
+    add("python", "warn", `python3 is ${version}, older than 3.12`, pythonHint);
+  else add("python", "pass", `python3 is ${version}`);
+
+  // 5. Credentials: whether they are set, never their values. Verify-only mode needs neither.
   // ponytail: environment only. A stored GitHub App (`factory github-app`) or an agent CLI's own
   // login isn't seen, hence warn and not fail; read the credential store if that proves noisy.
   if (!args.verifyOnly) {
