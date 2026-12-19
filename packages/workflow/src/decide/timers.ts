@@ -1,3 +1,4 @@
+import { parseDuration } from "@agentrail/gates";
 import { parseIntegrateTimer } from "../fanout.ts";
 import { parsePreflightTimer } from "../preflight.ts";
 import { parseConflictTimer } from "../reservations.ts";
@@ -8,7 +9,7 @@ import { escalationTargets } from "./approvals.ts";
 import { stageCompleted } from "./artifacts.ts";
 import { admissionBlock, isAdmitTimer, readmit } from "./budget.ts";
 import type { RunCommand } from "./commands.ts";
-import { type DecisionContext, emit } from "./context.ts";
+import { type DecisionContext, emit, iso } from "./context.ts";
 import {
   awaitReconciliation,
   failCurrentEffect,
@@ -26,8 +27,37 @@ import {
   startIteration,
   stopLoopForBudget,
 } from "./loop.ts";
-import { status, WAITING } from "./status.ts";
+import { setTimer, status, WAITING } from "./status.ts";
 import { waitTimerFired } from "./wait.ts";
+
+/**
+ * A policy lists its reminders up front: one when it has no expiry, `MAX_REMINDERS` when it has
+ * one. An approval that is still open after the last listed reminder keeps reminding here, every
+ * `remind_every` up to its expiry. The id continues the `<approvalId>:approval_reminder:<n>`
+ * sequence the open listed, so a replay of this decision mints the timer already recorded.
+ */
+function rearmReminder(
+  m: DecisionContext,
+  a: NonNullable<DecisionContext["s"]["approvals"][string]>,
+  fired: NonNullable<DecisionContext["s"]["timers"][string]>,
+) {
+  const every = parseDuration(m.config.approvals[a.policy]?.timeout?.remind_every ?? "");
+  if (every === undefined || every <= 0) return;
+  const due = Date.parse(fired.fireAt) + every;
+  const expiresAt = a.expiresAt === undefined ? undefined : Date.parse(a.expiresAt);
+  if (expiresAt !== undefined && due >= expiresAt) return;
+  const prefix = `${a.approvalId}:approval_reminder:`;
+  let last = 0;
+  for (const [id, timer] of Object.entries(m.s.timers)) {
+    if (!id.startsWith(prefix)) continue;
+    // A reminder the policy already listed for that moment is the one that fires.
+    if (timer.fireAt === iso(due)) return;
+    last = Math.max(last, Number(id.slice(prefix.length)) || 0);
+  }
+  const timerId = `${prefix}${last + 1}`;
+  if (m.s.timers[timerId]) return;
+  setTimer(m, timerId, "approval_reminder", due, { approvalId: a.approvalId, stage: a.stage });
+}
 
 export function timerFired(m: DecisionContext, cmd: Extract<RunCommand, { type: "timer_fired" }>) {
   const t = m.s.timers[cmd.timerId];
@@ -109,9 +139,10 @@ export function timerFired(m: DecisionContext, cmd: Extract<RunCommand, { type: 
     if (a?.status !== "open") return;
     const eligible = a.quorum.flatMap((q) => q.eligible ?? []);
     const to = eligible.length > 0 ? eligible : [ownerOf(m)];
-    if (t.purpose === "approval_reminder")
+    if (t.purpose === "approval_reminder") {
       emit(m, "approval.reminder_sent", { runId: m.s.runId, approvalId: a.approvalId, to });
-    else if (t.purpose === "approval_escalation")
+      rearmReminder(m, a, t);
+    } else if (t.purpose === "approval_escalation")
       emit(m, "approval.escalated", {
         runId: m.s.runId,
         approvalId: a.approvalId,
