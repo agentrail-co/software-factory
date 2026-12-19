@@ -5,6 +5,7 @@ packages/cli/test/up-mcp-f47.test.ts
 packages/cli/test/up-mcp.test.ts
 packages/cli/test/worker-docker-routes.test.ts
 packages/harness/test/conformance.sandbox.test.ts
+packages/sandbox/test/docker-default-hardening.test.ts
 packages/sandbox/test/docker.test.ts
 packages/sandbox/test/gateway.test.ts
 packages/sandbox/test/ssh-tunnel.test.ts
