@@ -398,6 +398,120 @@ describe("Web API client", () => {
     });
     expect(await api.openConnection()).toEqual({ ok: false, error: "network" });
   });
+
+  it("cancels unread error bodies without waiting on clones, enforces timeout mid-body, and bounds JSON reads", async () => {
+    const siblings: Array<{ cancel(): Promise<unknown> }> = [];
+    let rateLimitCancelled = false;
+    const errorApi = slackWebApi({
+      appToken: APP_TOKEN,
+      botToken: BOT_TOKEN,
+      fetch: async (url) => {
+        if (url.pathname.endsWith("chat.update")) {
+          const res = new Response(
+            new ReadableStream<Uint8Array>({
+              pull() {
+                return new Promise(() => {});
+              },
+            }),
+            { status: 503 },
+          );
+          const sibling = res.clone().body;
+          if (sibling) siblings.push(sibling);
+          return res;
+        }
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            cancel() {
+              rateLimitCancelled = true;
+            },
+          }),
+          { status: 429, headers: { "retry-after": "5" } },
+        );
+      },
+    });
+    expect(await errorApi.postEphemeral({ channel: "C0", user: "U0", text: "x" })).toEqual({
+      ok: false,
+      error: "ratelimited",
+      retryAfterMs: 5000,
+    });
+    await Promise.resolve();
+    expect(rateLimitCancelled).toBe(true);
+    expect(await errorApi.update({ channel: "C0", ts: "1.0", text: "x" })).toEqual({
+      ok: false,
+      error: "http_503",
+    });
+
+    const timeoutApi = slackWebApi({
+      appToken: APP_TOKEN,
+      botToken: BOT_TOKEN,
+      timeoutMs: 25,
+      fetch: async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull() {
+              return new Promise(() => {});
+            },
+          }),
+          { status: 200 },
+        ),
+    });
+    expect(await timeoutApi.openConnection()).toEqual({ ok: false, error: "network" });
+
+    const streamErrorApi = slackWebApi({
+      appToken: APP_TOKEN,
+      botToken: BOT_TOKEN,
+      fetch: async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(stream) {
+              stream.error(new Error("connection reset"));
+            },
+          }),
+          { status: 200 },
+        ),
+    });
+    expect(await streamErrorApi.openConnection()).toEqual({ ok: false, error: "network" });
+
+    const boundedApi = slackWebApi({
+      appToken: APP_TOKEN,
+      botToken: BOT_TOKEN,
+      maxResponseBytes: 32,
+      fetch: async (url) => {
+        if (url.pathname.endsWith("chat.postEphemeral")) {
+          const payload = new TextEncoder().encode(JSON.stringify({ ok: true }));
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(stream) {
+                for (let i = 0; i < payload.byteLength; i++) {
+                  stream.enqueue(payload.subarray(i, i + 1));
+                }
+                stream.close();
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        const res = new Response(
+          new ReadableStream<Uint8Array>({
+            start(stream) {
+              stream.enqueue(new Uint8Array(40).fill(123));
+            },
+          }),
+          { status: 200 },
+        );
+        const sibling = res.clone().body;
+        if (sibling) siblings.push(sibling);
+        return res;
+      },
+    });
+    expect(await boundedApi.openConnection()).toEqual({ ok: false, error: "invalid_response" });
+    expect(await boundedApi.postEphemeral({ channel: "C0", user: "U0", text: "x" })).toEqual({
+      ok: true,
+      value: undefined,
+    });
+
+    await Promise.allSettled(siblings.map((body) => body.cancel()));
+  });
 });
 
 it("renders only an opaque reference for a restricted approval", () => {

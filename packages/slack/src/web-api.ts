@@ -60,7 +60,69 @@ export type SlackWebApiOptions = {
   fetch?: (url: URL, request: RequestInit) => Promise<Response>;
   /** Per-call timeout. Default 10 s. */
   timeoutMs?: number;
+  /** Maximum JSON response body size in bytes (default 8 MiB). */
+  maxResponseBytes?: number;
 };
+
+const DEFAULT_MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+const INITIAL_BUFFER_BYTES = 4096;
+const TOO_LARGE = Symbol("too_large");
+
+/**
+ * Reads at most `limit` bytes of JSON under `signal`.
+ * Invalid JSON returns `undefined`; oversized bodies return `TOO_LARGE`; abort/stream errors throw.
+ */
+async function readSlackJson(
+  response: Response,
+  limit: number,
+  signal: AbortSignal,
+): Promise<unknown> {
+  if (signal.aborted) {
+    void response.body?.cancel().catch(() => {});
+    throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  }
+  const declared = Number(response.headers.get("content-length") ?? NaN);
+  if (Number.isFinite(declared) && declared > limit) {
+    // Non-blocking cancel avoids waiting on a sibling branch if fetch returned a cloned Response.
+    void response.body?.cancel().catch(() => {});
+    return TOO_LARGE;
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return undefined;
+  let buffer = new Uint8Array(Math.min(limit, INITIAL_BUFFER_BYTES));
+  let size = 0;
+  const onAbort = () => {
+    void reader.cancel().catch(() => {});
+  };
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (signal.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      const nextSize = size + value.byteLength;
+      if (nextSize > limit) {
+        void reader.cancel().catch(() => {});
+        return TOO_LARGE;
+      }
+      if (nextSize > buffer.byteLength) {
+        const grown = new Uint8Array(Math.min(limit, Math.max(buffer.byteLength * 2, nextSize)));
+        grown.set(buffer.subarray(0, size));
+        buffer = grown;
+      }
+      buffer.set(value, size);
+      size = nextSize;
+    }
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+  try {
+    return JSON.parse(new TextDecoder().decode(buffer.subarray(0, size)));
+  } catch {
+    return undefined;
+  }
+}
 
 /** Error codes for which retrying with the same token can't help. */
 export const PERMANENT_AUTH_ERRORS: ReadonlySet<string> = new Set([
@@ -78,6 +140,10 @@ export function slackWebApi(options: SlackWebApiOptions): SlackWebApi {
   if (!base.pathname.endsWith("/")) base.pathname += "/";
   const call = options.fetch ?? fetch;
   const timeoutMs = options.timeoutMs ?? 10_000;
+  const maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+  if (!Number.isSafeInteger(maxResponseBytes) || maxResponseBytes < 1) {
+    throw Error("maxResponseBytes must be a positive integer");
+  }
 
   async function request(
     method: string,
@@ -87,6 +153,7 @@ export function slackWebApi(options: SlackWebApiOptions): SlackWebApi {
     const { body, query } = input;
     const url = new URL(method, base);
     if (query) url.search = new URLSearchParams(query).toString();
+    const signal = AbortSignal.timeout(timeoutMs);
     let response: Response;
     try {
       response = await call(url, {
@@ -99,7 +166,7 @@ export function slackWebApi(options: SlackWebApiOptions): SlackWebApi {
         },
         ...(body ? { body: JSON.stringify(body) } : {}),
         redirect: "error",
-        signal: AbortSignal.timeout(timeoutMs),
+        signal,
       });
     } catch {
       return { ok: false, error: "network" };
@@ -107,21 +174,26 @@ export function slackWebApi(options: SlackWebApiOptions): SlackWebApi {
     const retryAfter = Number(response.headers.get("retry-after"));
     const retryAfterMs =
       Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter, 3600) * 1000 : undefined;
-    let json: unknown;
-    try {
-      json = await response.json();
-    } catch {
-      json = undefined;
-    }
-    const data = object(json);
-    if (response.status === 429)
+    if (response.status === 429) {
+      void response.body?.cancel().catch(() => {});
       return { ok: false, error: "ratelimited", ...(retryAfterMs ? { retryAfterMs } : {}) };
-    if (!response.ok)
+    }
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
       return {
         ok: false,
         error: `http_${response.status}`,
         ...(retryAfterMs ? { retryAfterMs } : {}),
       };
+    }
+    let json: unknown;
+    try {
+      json = await readSlackJson(response, maxResponseBytes, signal);
+    } catch {
+      return { ok: false, error: "network" };
+    }
+    if (json === TOO_LARGE) return { ok: false, error: "invalid_response" };
+    const data = object(json);
     if (!data) return { ok: false, error: "invalid_response" };
     if (data.ok !== true)
       return {
