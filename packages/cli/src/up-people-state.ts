@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname } from "node:path";
+import { syncDirectory } from "@agentrail/sync";
 
 export function privateState<T>(path: string, initial: () => T) {
   return {
@@ -32,12 +33,7 @@ export function privateState<T>(path: string, initial: () => T) {
           closeSync(fd);
         }
         renameSync(tmp, path);
-        const parent = openSync(dirname(path), "r");
-        try {
-          fsyncSync(parent);
-        } finally {
-          closeSync(parent);
-        }
+        syncDirectory(dirname(path));
       } finally {
         rmSync(tmp, { force: true });
       }

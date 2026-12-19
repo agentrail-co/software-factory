@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { dirname } from "node:path";
 import { deliveryEndpoint } from "./bytes.ts";
+import { syncDirectory } from "./fs-sync.ts";
 import { importPushKeys, type PushKeys } from "./push-encryption.ts";
 
 export interface PushSubscription {
@@ -62,12 +63,7 @@ export function createFilePushSubscriptions(
         closeSync(file);
       }
       (options.publish ?? renameSync)(temp, path);
-      const directory = openSync(dirname(path), "r");
-      try {
-        fsyncSync(directory);
-      } finally {
-        closeSync(directory);
-      }
+      syncDirectory(dirname(path));
     } finally {
       rmSync(temp, { force: true });
     }

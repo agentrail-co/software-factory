@@ -43,7 +43,7 @@ export * from "./filtered-projection.ts";
 export * from "./filtered-replicator.ts";
 export * from "./filtered-routes.ts";
 export * from "./filtered-store.ts";
-export { type SyncFs, syncPath } from "./fs-sync.ts";
+export { type SyncDirFs, type SyncFs, syncDirectory, syncPath } from "./fs-sync.ts";
 export { requestOverUnix, serveHttp } from "./http.ts";
 export * from "./https.ts";
 export { fileNodeKeys, memoryNodeKeys, type NodeKeys } from "./keys.ts";

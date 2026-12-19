@@ -1,14 +1,7 @@
-import {
-  closeSync,
-  fsyncSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { MobilePlatform, MobilePushEnvironment } from "@agentrail/contracts";
+import { syncDirectory } from "./fs-sync.ts";
 
 export interface MobileDeviceRegistration {
   readonly userId: string;
@@ -136,12 +129,7 @@ export function createFileMobileDeviceTokenStore(path: string, cap = 16): Mobile
       try {
         writeFileSync(temp, JSON.stringify(rows), { mode: 0o600, flag: "wx", flush: true });
         renameSync(temp, path);
-        const directory = openSync(dirname(path), "r");
-        try {
-          fsyncSync(directory);
-        } finally {
-          closeSync(directory);
-        }
+        syncDirectory(dirname(path));
       } finally {
         rmSync(temp, { force: true });
       }

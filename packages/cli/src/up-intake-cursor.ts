@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname } from "node:path";
+import { syncDirectory } from "@agentrail/sync";
 
 /** factory up holds the state directory's exclusive writer lock. */
 export function intakeCursor(path: string) {
@@ -36,12 +37,7 @@ export function intakeCursor(path: string) {
           closeSync(fd);
         }
         renameSync(temporary, path);
-        const directory = openSync(dirname(path), "r");
-        try {
-          fsyncSync(directory);
-        } finally {
-          closeSync(directory);
-        }
+        syncDirectory(dirname(path));
         current = value;
       } finally {
         rmSync(temporary, { force: true });

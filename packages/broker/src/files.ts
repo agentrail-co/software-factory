@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
   closeSync,
-  constants,
   fsyncSync,
   linkSync,
   openSync,
@@ -18,6 +17,36 @@ export function missing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException)?.code === "ENOENT";
 }
 
+export type SyncDirFs = {
+  openSync: typeof openSync;
+  fsyncSync: typeof fsyncSync;
+  closeSync: typeof closeSync;
+};
+
+const UNSUPPORTED_DIR_FSYNC = new Set(["EPERM", "EINVAL", "EBADF", "EISDIR"]);
+
+/**
+ * Flushes a directory entry to disk when supported by the platform and filesystem.
+ * Directory fsync is best-effort on Windows and filesystems returning EPERM/EINVAL/EBADF/EISDIR.
+ */
+export function syncDirectory(
+  directory: string,
+  fs: SyncDirFs = { openSync, fsyncSync, closeSync },
+  platform: NodeJS.Platform = process.platform,
+): void {
+  if (platform === "win32") return;
+  const fd = fs.openSync(directory, "r");
+  try {
+    fs.fsyncSync(fd);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== undefined && UNSUPPORTED_DIR_FSYNC.has(code)) return;
+    throw error;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /** Directory must exist and belong to the coordinator. Publish only complete, synced files. */
 export function writePrivateFile(path: string, data: Uint8Array, exclusive = false): void {
   const temp = `${path}.${randomUUID()}.tmp`;
@@ -31,12 +60,7 @@ export function writePrivateFile(path: string, data: Uint8Array, exclusive = fal
     }
     if (exclusive) linkSync(temp, path);
     else renameSync(temp, path);
-    const directory = openSync(dirname(path), constants.O_RDONLY);
-    try {
-      fsyncSync(directory);
-    } finally {
-      closeSync(directory);
-    }
+    syncDirectory(dirname(path));
   } finally {
     rmSync(temp, { force: true });
   }

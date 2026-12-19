@@ -1,8 +1,9 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { type SyncFs, syncPath } from "../src/fs-sync.ts";
+import { type SyncDirFs, type SyncFs, syncDirectory, syncPath } from "../src/fs-sync.ts";
 
 function errnoError(code: string): NodeJS.ErrnoException {
   return Object.assign(new Error(`${code}: simulated`), { code });
@@ -83,5 +84,57 @@ describe("syncPath", () => {
     expect(open).toHaveBeenNthCalledWith(2, "/readonly/file", "r");
     expect(sync).toHaveBeenCalledTimes(1);
     expect(close).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("syncDirectory", () => {
+  it("syncs a real directory on disk", () => {
+    const dir = mkdtempSync(join(tmpdir(), "sf-dir-sync-"));
+    try {
+      expect(() => syncDirectory(dir)).not.toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  for (const code of ["EPERM", "EINVAL", "EBADF", "EISDIR"]) {
+    it(`ignores unsupported ${code} on non-Windows platforms and closes the fd`, () => {
+      const openSync = vi.fn(() => 42) as unknown as SyncDirFs["openSync"];
+      const fsyncSync = vi.fn(() => {
+        throw errnoError(code);
+      }) as unknown as SyncDirFs["fsyncSync"];
+      const closeSync = vi.fn() as unknown as SyncDirFs["closeSync"];
+
+      expect(() =>
+        syncDirectory("/some/dir", { openSync, fsyncSync, closeSync }, "linux"),
+      ).not.toThrow();
+      expect(openSync).toHaveBeenCalledWith("/some/dir", "r");
+      expect(fsyncSync).toHaveBeenCalledWith(42);
+      expect(closeSync).toHaveBeenCalledWith(42);
+    });
+  }
+
+  it("rethrows real sync errors such as EIO and closes the fd", () => {
+    const openSync = vi.fn(() => 42) as unknown as SyncDirFs["openSync"];
+    const fsyncSync = vi.fn(() => {
+      throw errnoError("EIO");
+    }) as unknown as SyncDirFs["fsyncSync"];
+    const closeSync = vi.fn() as unknown as SyncDirFs["closeSync"];
+
+    expect(() => syncDirectory("/some/dir", { openSync, fsyncSync, closeSync }, "linux")).toThrow(
+      "EIO",
+    );
+    expect(closeSync).toHaveBeenCalledWith(42);
+  });
+
+  it("skips directory open and fsync on Windows", () => {
+    const openSync = vi.fn() as unknown as SyncDirFs["openSync"];
+    const fsyncSync = vi.fn() as unknown as SyncDirFs["fsyncSync"];
+    const closeSync = vi.fn() as unknown as SyncDirFs["closeSync"];
+
+    syncDirectory("C:\\tmp\\dir", { openSync, fsyncSync, closeSync }, "win32");
+    expect(openSync).not.toHaveBeenCalled();
+    expect(fsyncSync).not.toHaveBeenCalled();
+    expect(closeSync).not.toHaveBeenCalled();
   });
 });
