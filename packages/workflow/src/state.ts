@@ -131,6 +131,12 @@ export type PassRecord = {
   trigger: string;
   /** Gates the verifier said it would run (gate.pass_started), when it recorded through us. */
   gates?: string[];
+  /**
+   * Each gate's enforcement as the pass planned it (`gate.pass_started`'s `plan`), by gate name:
+   * `enforcementOf`'s fallback once a gate has no recorded result, ahead of the workflow's own
+   * static config, since the plan is what the pass actually ran under.
+   */
+  planEnforcement?: Record<string, string>;
   results: Record<string, GateRecord>;
   outcome?: "satisfied" | "failed" | "error" | "inconclusive";
   stoppedAt?: string;
@@ -1259,7 +1265,13 @@ export function reduceRun(
       break;
     case "gate.pass_started": {
       const pass = s.passes[e.payload.passId];
-      if (pass) pass.gates = [...e.payload.gates];
+      if (pass) {
+        pass.gates = [...e.payload.gates];
+        if (e.payload.plan)
+          pass.planEnforcement = Object.fromEntries(
+            e.payload.plan.map((g) => [g.gate, g.enforcement]),
+          );
+      }
       break;
     }
     case "gate.result_recorded": {
