@@ -450,6 +450,9 @@ const APPROVAL: Record<string, boolean> = {
   "github.revert": false,
 };
 
+/** The effectors a simulation runs: what a scenario's `effects` can script. */
+export const SIMULATED_EFFECTORS: readonly string[] = Object.keys(APPROVAL);
+
 /**
  * The built-in 1b effectors, idempotent by key: a second call returns the first call's result. So
  * they declare `idempotent` (ADR-0018), and their redeliveries don't wait.

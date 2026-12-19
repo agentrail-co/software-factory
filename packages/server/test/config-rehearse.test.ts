@@ -260,6 +260,23 @@ describe("Config Studio draft rehearsal", () => {
         code: "scenario",
       });
 
+      // A name the workflow doesn't have is refused, not left to match nothing and approve.
+      const misnamed = await rehearse(server, {
+        title: "Fix checkout rounding",
+        scenario: "approvals:\n  reviw: [reject]\n",
+      });
+      expect(misnamed.json.ok).toBe(false);
+      expect(misnamed.json.rehearsal).toBeUndefined();
+      expect(misnamed.json.diagnostics).toEqual([
+        expect.objectContaining({
+          path: "(scenario)",
+          code: "scenario",
+          message: expect.stringContaining(
+            "approvals.reviw: not an approval stage of shop.issue-to-pr@1 (",
+          ),
+        }),
+      ]);
+
       const unknown = await rehearse(server, { title: "Fix it", workflow: "nope.flow" });
       expect(unknown.json.ok).toBe(false);
       expect(unknown.json.diagnostics[0]).toMatchObject({ code: "unknown-workflow" });

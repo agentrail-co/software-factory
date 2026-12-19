@@ -264,6 +264,41 @@ approvals:
     expect(v1.workItem.repo).toBe("acme/old");
   });
 
+  it("refuses a scenario naming a stage, effector or gate the workflow doesn't have", async () => {
+    const repo = await initialized();
+    const files = {
+      "approval.yaml": "approvals:\n  reviw: [reject]\n",
+      "agent.yaml": "agents:\n  implemnt: [{ fail: boom }]\n",
+      "effect.yaml": "effects:\n  github.merge_pul_request: [fail, fail, fail]\n",
+      "gate.yaml": "gates:\n  - { outcome: failed, gate: tsets }\n",
+    };
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(repo.dir, name), text);
+    const refused = async (file: string) => {
+      const out = await simulate(repo, "--title", "x", "--scenario", file);
+      expect(out.code).toBe(2);
+      expect(out.stdout).toBe("");
+      return out.stderr;
+    };
+    // Before, each matched nothing: the run approved, submitted, merged and passed.
+    expect(await refused("approval.yaml")).toBe(
+      "factory: approval.yaml: approvals.reviw: not an approval stage of dev.issue-to-pr@2 (plan_review, review)\n",
+    );
+    expect(await refused("agent.yaml")).toContain(
+      "agent.yaml: agents.implemnt: not an agent stage of dev.issue-to-pr@2 (triage, plan, implement)",
+    );
+    expect(await refused("effect.yaml")).toContain(
+      "effect.yaml: effects.github.merge_pul_request: not an effector a simulation runs (",
+    );
+    expect(await refused("gate.yaml")).toContain(
+      "gate.yaml: gates[0].gate: tsets is not a gate of dev.issue-to-pr@2 (",
+    );
+
+    // Spelled right, each does what it scripts.
+    writeFileSync(join(repo.dir, "effect.yaml"), files["effect.yaml"].replace("pul_", "pull_"));
+    const failed = await simulateJson(repo, "--title", "x", "--scenario", "effect.yaml");
+    expect([failed.status, failed.reason]).toEqual(["failed", "effect_failed"]);
+  });
+
   it("refuses a bad scenario, an unknown workflow and a factory that doesn't compile", async () => {
     const repo = await initialized();
     writeFileSync(join(repo.dir, "bad.yaml"), "gates: [nope]\nreviews: {}\n");

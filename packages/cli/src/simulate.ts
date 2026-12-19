@@ -12,6 +12,7 @@ import { budgetPolicy } from "@agentrail/budgets";
 import type { FactoryEvent } from "@agentrail/contracts";
 import {
   type CompiledWorkflow,
+  checkScenario,
   defaultSimulationRepo,
   defaultSimulationWorkflow,
   parseScenario,
@@ -110,6 +111,12 @@ export async function simulateCommand(args: SimulateArgs, rt: SimulateRuntime): 
       `factory: no workflow ${ref} in ${ws.rootDisplay}/workflows or the built-in templates${names.length ? ` (there are: ${names.join(", ")})` : ""}\n`,
     );
     return 1;
+  }
+  // A name the workflow doesn't have would match nothing, and the default would apply.
+  const unknown = checkScenario(workflow, scenario);
+  if (unknown.length > 0) {
+    for (const e of unknown) rt.err(`factory: ${args.scenario}: ${e}\n`);
+    return 2;
   }
 
   const repo =

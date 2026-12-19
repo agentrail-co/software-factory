@@ -29,6 +29,7 @@ import {
 import {
   builtinTemplates,
   type CompiledWorkflow,
+  checkScenario,
   compileFactory,
   defaultSimulationRepo,
   defaultSimulationWorkflow,
@@ -542,6 +543,12 @@ export async function rehearseDraft(input: {
         `No workflow ${ref} in .factory/workflows or the built-in templates${names.length ? ` (there are: ${names.join(", ")})` : ""}.`,
       ),
     );
+    return refuse();
+  }
+  // A name the workflow doesn't have would match nothing, and the default would apply.
+  const unknown = checkScenario(workflow, scenario);
+  if (unknown.length > 0) {
+    for (const e of unknown) diagnostics.push(diag("(scenario)", "scenario", e));
     return refuse();
   }
 
