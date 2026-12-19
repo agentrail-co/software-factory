@@ -1,4 +1,4 @@
-import Ajv from "ajv";
+import Ajv, { type ValidateFunction } from "ajv";
 import {
   type ForgeGroup,
   type HostedIdentity,
@@ -51,10 +51,19 @@ const grant = {
   role: str("viewer", "requester", "approver", "maintainer", "admin", "org_admin", "team_admin"),
   scope: obj({ kind: str("org", "team", "project"), id: text }),
 };
-const ajv = new Ajv();
-const bind = ajv.compile(obj({ id: uid, identity, provedBy: str("oidc", "saml", "admin") }));
-const merge = ajv.compile(obj({ from: uid, into: uid, identity }));
-const org = ajv.compile(
+let ajv: Ajv | undefined;
+/** Compiles on the first call, so importing this file costs no compile. */
+function lazy(schema: object) {
+  let validate: ValidateFunction | undefined;
+  return (value: unknown): boolean => {
+    ajv ??= new Ajv();
+    validate ??= ajv.compile(schema);
+    return validate(value);
+  };
+}
+const bind = lazy(obj({ id: uid, identity, provedBy: str("oidc", "saml", "admin") }));
+const merge = lazy(obj({ from: uid, into: uid, identity }));
+const org = lazy(
   obj({
     tenantId: text,
     orgId: text,
@@ -77,7 +86,7 @@ const org = ajv.compile(
     }),
   }),
 );
-const group = ajv.compile(
+const group = lazy(
   obj({
     forge: {
       oneOf: [
@@ -109,10 +118,10 @@ export type HostedFact =
       typeVersion: 1;
       payload: { id: string; identity: HostedIdentity };
     };
-const provisioned = ajv.compile(
+const provisioned = lazy(
   obj({ id: uid, identity, grant: obj({ checkedAt: time, expiresAt: time }) }, ["id", "identity"]),
 );
-const unbind = ajv.compile(obj({ id: uid, identity }));
+const unbind = lazy(obj({ id: uid, identity }));
 export function validHostedFact(e: {
   type: string;
   typeVersion: number;

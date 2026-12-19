@@ -1,6 +1,6 @@
 import type { EventEnvelope } from "@agentrail/contracts";
 import { formatEventId } from "@agentrail/contracts";
-import Ajv from "ajv";
+import Ajv, { type ValidateFunction } from "ajv";
 import addFormats from "ajv-formats";
 import { validClock } from "./clock.ts";
 
@@ -27,27 +27,45 @@ export const actorSchema = {
     actor("effector", ["name", "approvalId"]),
   ],
 };
-const ajv = new Ajv();
-addFormats(ajv);
-const validate = ajv.compile(
-  object(
-    {
-      id,
-      node: string,
-      seq: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
-      hlc: string,
-      type: string,
-      typeVersion: { type: "integer", minimum: 1 },
-      stream: string,
-      actor: actorSchema,
-      occurredAt: { type: "string", format: "date-time" },
-      causationId: id,
-      correlationId: string,
-      payload: {},
-    },
-    ["id", "node", "seq", "hlc", "type", "typeVersion", "stream", "actor", "occurredAt", "payload"],
-  ),
-);
+let compiled: ValidateFunction | undefined;
+/** Compiles on the first call, so importing this file costs no compile. */
+function validate(value: unknown): boolean {
+  if (!compiled) {
+    const ajv = new Ajv();
+    addFormats(ajv);
+    compiled = ajv.compile(
+      object(
+        {
+          id,
+          node: string,
+          seq: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+          hlc: string,
+          type: string,
+          typeVersion: { type: "integer", minimum: 1 },
+          stream: string,
+          actor: actorSchema,
+          occurredAt: { type: "string", format: "date-time" },
+          causationId: id,
+          correlationId: string,
+          payload: {},
+        },
+        [
+          "id",
+          "node",
+          "seq",
+          "hlc",
+          "type",
+          "typeVersion",
+          "stream",
+          "actor",
+          "occurredAt",
+          "payload",
+        ],
+      ),
+    );
+  }
+  return compiled(value);
+}
 export function validEnvelope(value: unknown): value is EventEnvelope {
   if (!validate(value)) return false;
   const e = value as unknown as EventEnvelope;

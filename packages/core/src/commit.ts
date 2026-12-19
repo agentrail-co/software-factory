@@ -15,7 +15,7 @@ import type {
   Principal,
   Sha256,
 } from "@agentrail/contracts";
-import Ajv from "ajv";
+import Ajv, { type ValidateFunction } from "ajv";
 import { canonical, sha256 } from "./canonical.ts";
 import { actorSchema, eventIdSchema, nodeIdSchema, object } from "./envelope.ts";
 
@@ -348,10 +348,19 @@ const commitSchema = object(
   ["writer", "seq", "chain", "hlc", "events"],
 );
 
-const ajv = new Ajv();
-const validateCommit = ajv.compile(commitSchema);
-const validateAuthority = ajv.compile(authority);
-const validateDigest = ajv.compile(hash);
+let ajv: Ajv | undefined;
+/** Compiles on the first call, so importing this file costs no compile. */
+function lazy(schema: object) {
+  let validate: ValidateFunction | undefined;
+  return (value: unknown): boolean => {
+    ajv ??= new Ajv();
+    validate ??= ajv.compile(schema);
+    return validate(value);
+  };
+}
+const validateCommit = lazy(commitSchema);
+const validateAuthority = lazy(authority);
+const validateDigest = lazy(hash);
 
 /** A commit's shape. Its chain, its events and its place in the log are the engine's to check. */
 export function validCommit(value: unknown): value is LogCommit {

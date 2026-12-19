@@ -1,6 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { MAX_TIMER_MS } from "@agentrail/gates";
-import type { ValidateFunction } from "ajv";
 
 export interface AgentrailAccess {
   apiKey: string | undefined;
@@ -42,7 +41,7 @@ export function customerApi(access: AgentrailAccess, signal: AbortSignal) {
   const wait = (ms = access.pollMs ?? 3000) => delay(ms, undefined, { signal });
   async function request<T>(
     path: string,
-    validate: ValidateFunction<T>,
+    validate: (data: unknown) => data is T,
     body?: object,
     key?: string,
   ): Promise<T> {

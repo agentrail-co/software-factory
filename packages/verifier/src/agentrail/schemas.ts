@@ -1,7 +1,16 @@
-import Ajv from "ajv";
+import Ajv, { type ValidateFunction } from "ajv";
 
 export const SIMULATION_KIND = "builtin.agentrail_simulation";
-const ajv = new Ajv({ ownProperties: true });
+let ajv: Ajv | undefined;
+/** Compiles on the first call, so importing this file costs no compile. */
+function lazy<T>(schema: object) {
+  let validate: ValidateFunction<T> | undefined;
+  return (data: unknown): data is T => {
+    ajv ??= new Ajv({ ownProperties: true });
+    validate ??= ajv.compile<T>(schema);
+    return validate(data);
+  };
+}
 const string = { type: "string" };
 const bool = { type: "boolean" };
 const nullable = (schema: object) => ({ anyOf: [schema, { type: "null" }] });
@@ -43,7 +52,7 @@ const mode = (properties: object, ...required: string[]) => ({
   additionalProperties: false,
   required: ["target", ...required],
 });
-const checkPlan = ajv.compile<SimulationPlan>({
+const checkPlan = lazy<SimulationPlan>({
   oneOf: [
     mode({ scenario_id: id }, "scenario_id"),
     mode({ workflow_id: id, ...prompt }, "workflow_id", "ask"),
@@ -94,10 +103,10 @@ export function simulationPlan(input: unknown, enforcement: unknown = "advisory"
 
 // Validate just the fields consumed from the Customer API. Allow additive response fields.
 const count = { type: "integer", minimum: 0 };
-export const models = ajv.compile<{
+export const models = lazy<{
   harnesses: { models: { id: string; isDefault: boolean }[] }[];
 }>(object({ harnesses: array(object({ models: array(object({ id, isDefault: bool })) })) }));
-export const workspace = ajv.compile<{
+export const workspace = lazy<{
   quota: { used: number; limit: number | null };
   products: { key: string; isDefault: boolean }[];
   agentModels: { id: string }[];
@@ -124,8 +133,8 @@ type Workflow = {
   paused: boolean;
   goal: { job: string; outcome: string } | null;
 };
-export const workflow = ajv.compile<Workflow>(workflowShape);
-export const added = ajv.compile<{ items: { workflow: Workflow; created: boolean }[] }>(
+export const workflow = lazy<Workflow>(workflowShape);
+export const added = lazy<{ items: { workflow: Workflow; created: boolean }[] }>(
   object({ items: array(object({ workflow: workflowShape, created: bool })) }),
 );
 const scenarioShape = object({
@@ -150,8 +159,8 @@ export type Scenario = {
   browser: boolean;
   agentModelIds: string[];
 };
-export const scenario = ajv.compile<Scenario>(scenarioShape);
-export const scenarios = ajv.compile<{ items: Scenario[]; nextCursor: string | null }>(
+export const scenario = lazy<Scenario>(scenarioShape);
+export const scenarios = lazy<{ items: Scenario[]; nextCursor: string | null }>(
   object({ items: array(scenarioShape), nextCursor: nullable(string) }),
 );
 export type LaunchRecord = {
@@ -160,7 +169,7 @@ export type LaunchRecord = {
   target: { workflowId: string; scenarioId: string; agentModelId: string };
   id: string | null;
 };
-export const launchRecord = ajv.compile<LaunchRecord>(
+export const launchRecord = lazy<LaunchRecord>(
   object({
     key: string,
     passId: string,
@@ -168,7 +177,7 @@ export const launchRecord = ajv.compile<LaunchRecord>(
     id: nullable(id),
   }),
 );
-export const launch = ajv.compile<{
+export const launch = lazy<{
   executions: { id: string; scenarioId: string; agentModelId: string }[];
   skipped: unknown[];
 }>(
@@ -177,7 +186,7 @@ export const launch = ajv.compile<{
     skipped: array({}),
   }),
 );
-export const execution = ajv.compile<{
+export const execution = lazy<{
   id: string;
   status: string;
   scenarioId: string | null;
@@ -209,7 +218,7 @@ export type Verdict = {
     items: { faultClass?: string | null; value: string }[];
   }[];
 };
-export const verdict = ajv.compile<Verdict>(
+export const verdict = lazy<Verdict>(
   object({
     attempt: nullable({ type: "integer", minimum: 1 }),
     state: string,
