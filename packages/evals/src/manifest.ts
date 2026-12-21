@@ -115,16 +115,22 @@ export function checkLeakage(manifest: CaseManifest) {
   }
   const reservedIds = new Set(manifest.cases.map((c) => c.id));
   const reservedFamilies = new Map<string, ReplayCase["split"]>();
-  const reservedContent = new Set<string>();
+  const reservedContent = new Map<string, ReplayCase["split"]>();
   for (const c of manifest.cases) {
-    reservedContent.add(c.baseSnapshot);
+    const previousSnapshot = reservedContent.get(c.baseSnapshot);
+    if (previousSnapshot && previousSnapshot !== c.split)
+      return { code: "case-leakage" as const, caseId: c.id };
+    reservedContent.set(c.baseSnapshot, c.split);
     for (const id of c.sourceIds) {
       const source = catalog.get(id);
       if (!source) return { code: "unknown-source" as const, sourceId: id };
       const previous = reservedFamilies.get(source.family);
       if (previous && previous !== c.split) return { code: "case-leakage" as const, sourceId: id };
       reservedFamilies.set(source.family, c.split);
-      reservedContent.add(source.contentDigest);
+      const previousContent = reservedContent.get(source.contentDigest);
+      if (previousContent && previousContent !== c.split)
+        return { code: "case-leakage" as const, sourceId: id };
+      reservedContent.set(source.contentDigest, c.split);
     }
   }
   for (const id of [...manifest.trainingSources, ...manifest.promptSources]) {

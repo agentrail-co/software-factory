@@ -120,6 +120,32 @@ describe("pinned offline replay", () => {
     manifest.sources[1]!.family = manifest.sources[0]!.family;
     expect(runReplay(input())).toMatchObject({ ok: false, error: { code: "case-leakage" } });
   });
+  it("rejects identical source content in different splits even with distinct families", () => {
+    const { manifest } = fixture();
+    manifest.cases[0]!.split = "test";
+    manifest.sources[1]!.contentDigest = manifest.sources[0]!.contentDigest;
+    const load = () => loadCaseManifest(JSON.stringify(manifest), manifestDigest(manifest));
+    expect(load()).toMatchObject({
+      ok: false,
+      error: { code: "case-leakage", sourceId: "b" },
+    });
+    manifest.cases[0]!.split = "holdout";
+    expect(load().ok).toBe(true);
+  });
+
+  it("rejects a base snapshot reused across test and holdout", () => {
+    const { manifest } = fixture();
+    manifest.cases[0]!.split = "test";
+    manifest.cases[1]!.baseSnapshot = manifest.cases[0]!.baseSnapshot;
+    const load = () => loadCaseManifest(JSON.stringify(manifest), manifestDigest(manifest));
+    expect(load()).toMatchObject({
+      ok: false,
+      error: { code: "case-leakage", caseId: "b" },
+    });
+    manifest.cases[0]!.split = "holdout";
+    expect(load().ok).toBe(true);
+  });
+
   it("accepts equivalent canonical JSON and rejects undeclared provenance fields", () => {
     const { manifest } = fixture();
     const pin = manifestDigest(manifest);
