@@ -113,26 +113,47 @@ export class SseUsageTracker {
   #provider: Provider;
   #decoder = new TextDecoder();
   #buffer = "";
+  #dataLines: string[] = [];
+  #skipLf = false;
 
   constructor(provider: Provider) {
     this.#provider = provider;
   }
 
   push(chunk: Uint8Array): void {
-    this.#buffer += this.#decoder.decode(chunk, { stream: true });
-    let idx = this.#buffer.indexOf("\n");
-    while (idx !== -1) {
-      const line = this.#buffer.slice(0, idx).replace(/\r$/, "");
-      this.#buffer = this.#buffer.slice(idx + 1);
-      this.#line(line);
-      idx = this.#buffer.indexOf("\n");
+    let text = this.#decoder.decode(chunk, { stream: true });
+    if (text === "") return;
+    // CR already ended the line in the previous chunk. A following LF is
+    // part of the same CRLF ending, not an empty line that dispatches an event.
+    if (this.#skipLf && text.startsWith("\n")) text = text.slice(1);
+    this.#skipLf = text.endsWith("\r");
+
+    let start = 0;
+    for (const ending of text.matchAll(/\r\n|\r|\n/g)) {
+      this.#line(this.#buffer + text.slice(start, ending.index));
+      this.#buffer = "";
+      start = ending.index + ending[0].length;
     }
+    this.#buffer += text.slice(start);
   }
 
   #line(line: string): void {
-    if (!line.startsWith("data:")) return;
-    const data = line.slice(5).trim();
-    if (data === "" || data === "[DONE]") return;
+    // SSE data fields belong to one event until a blank line. Join them
+    // with LF before parsing JSON (HTML standard, parsing an event stream).
+    if (line === "") {
+      const data = this.#dataLines.join("\n");
+      this.#dataLines = [];
+      this.#event(data);
+    } else if (line === "data") {
+      this.#dataLines.push("");
+    } else if (line.startsWith("data:")) {
+      const value = line.slice(5);
+      this.#dataLines.push(value.startsWith(" ") ? value.slice(1) : value);
+    }
+  }
+
+  #event(data: string): void {
+    if (data.trim() === "" || data.trim() === "[DONE]") return;
     try {
       const event: unknown = JSON.parse(data);
       const u = extractUsage(this.#provider, event);

@@ -62,6 +62,57 @@ describe("SseUsageTracker", () => {
     expect(t.usage).toEqual({ inputTokens: 12, outputTokens: 30, cacheTokens: 0 });
   });
 
+  it.each(["\n", "\r\n", "\r"])("joins data fields with line ending %j across chunks", (eol) => {
+    const t = new SseUsageTracker("openai");
+    const lines = [
+      ": keep-alive",
+      "event: message",
+      'data: {"usage":',
+      'data: {"prompt_tokens":20,"completion_tokens":4},',
+      'data: "model":"café"}',
+      "",
+      "",
+    ];
+    const bytes = enc.encode(lines.join(eol));
+    // A byte at a time splits CRLF pairs, JSON fields and the UTF-8 é.
+    for (const byte of bytes) t.push(Uint8Array.of(byte));
+    expect(t.usage).toEqual({ inputTokens: 20, outputTokens: 4, cacheTokens: 0 });
+    expect(t.final).toBe(true);
+  });
+
+  it("does not mark an incomplete event as final", () => {
+    const t = new SseUsageTracker("openai");
+    t.push(enc.encode('data: {"usage":{"prompt_tokens":20,"completion_tokens":4}}\r'));
+    t.push(enc.encode("\n"));
+    expect(t.final).toBe(false);
+    expect(t.usage).toEqual({ inputTokens: 0, outputTokens: 0, cacheTokens: 0 });
+    t.push(enc.encode("\r"));
+    t.push(enc.encode("\n"));
+    expect(t.final).toBe(true);
+    expect(t.usage).toEqual({ inputTokens: 20, outputTokens: 4, cacheTokens: 0 });
+  });
+
+  it("resets invalid events and keeps separate usage reports separate", () => {
+    const t = new SseUsageTracker("anthropic");
+    t.push(
+      enc.encode(
+        [
+          "data: not-json",
+          "",
+          'data: {"type":"message_start","message":',
+          'data: {"usage":{"input_tokens":12,"output_tokens":1}}}',
+          "",
+          'data: {"type":"message_delta",',
+          'data: "usage":{"output_tokens":30}}',
+          "",
+          "",
+        ].join("\n"),
+      ),
+    );
+    expect(t.usage).toEqual({ inputTokens: 12, outputTokens: 30, cacheTokens: 0 });
+    expect(t.final).toBe(true);
+  });
+
   it("ignores non-JSON data lines and [DONE]", () => {
     const t = new SseUsageTracker("openai");
     t.push(enc.encode(": keep-alive\n\ndata: [DONE]\n\ndata: not json\n\n"));

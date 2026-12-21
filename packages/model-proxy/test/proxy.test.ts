@@ -367,6 +367,31 @@ describe("streaming", () => {
     expect(records.at(-1)?.usage).toEqual({ inputTokens: 20, outputTokens: 4, cacheTokens: 0 });
   });
 
+  it("settles multiline SSE from reported usage without changing the response", async () => {
+    const wire = [
+      'data: {"usage":',
+      'data: {"prompt_tokens":20,"completion_tokens":4}}',
+      "",
+      "data: [DONE]",
+      "",
+      "",
+    ].join("\r\n");
+    upstream.respond((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(wire);
+    });
+    const token = await registry.issue(grant());
+    const res = await fetch(`${proxy.url}/openai/v1/chat/completions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: JSON.stringify({ model: "gpt-test", stream: true, max_completion_tokens: 50 }),
+    });
+    expect(await res.text()).toBe(wire);
+    expect(records.at(-1)?.usageBasis).toBe("reported");
+    expect(records.at(-1)?.usage).toEqual({ inputTokens: 20, outputTokens: 4, cacheTokens: 0 });
+    expect(registry.summary("run-1")?.tokens).toBe(24);
+  });
+
   // Bun 1.2.15's node:http never reports a client that drops after sending a body, so this
   // cannot pass there. ADR-0002 lists it as a known gap, with a Bun.serve adapter as the fix.
   const onBun = "Bun" in globalThis;
