@@ -194,7 +194,7 @@ export function recommendBenchmarkVariants(
         a.medianLatencyMs - b.medianLatencyMs ||
         b.qualityScore - a.qualityScore ||
         a.id.localeCompare(b.id),
-    )[0]?.id ?? bestQuality;
+    )[0]?.id ?? null;
 
   return { bestQuality, bestValue, fastestPassing };
 }

@@ -80,6 +80,19 @@ describe("Benchmark Suite & Pareto Frontier engine", () => {
     expect(report.reportDigest).toMatch(/^sha256:[a-f0-9]{64}$/);
   });
 
+  it("returns no fastest passing recommendation when every variant fails", async () => {
+    const report = await runBenchmarkSuite({
+      suite: SUITE,
+      now: "2026-12-06T00:00:00.000Z",
+      execute: () => ({ gateResults: { tests: "fail" }, costUsd: 1, latencyMs: 10 }),
+    });
+
+    expect(report.variants.every((variant) => variant.qualityScore === 0)).toBe(true);
+    expect(report.recommendations.bestQuality).not.toBeNull();
+    expect(report.recommendations.bestValue).toBeNull();
+    expect(report.recommendations.fastestPassing).toBeNull();
+  });
+
   it("integrates external evaluators such as AgentRail Evaluations cleanly", async () => {
     const report = await runBenchmarkSuite({
       suite: SUITE,
