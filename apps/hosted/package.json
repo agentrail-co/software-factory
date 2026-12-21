@@ -41,6 +41,6 @@
     "@agentrail/sdk": "workspace:*",
     "@agentrail/transport-nats": "workspace:*",
     "@types/pg": "8.23.1",
-    "jose": "6.2.18"
+    "jose": "6.3.1"
   }
 }
