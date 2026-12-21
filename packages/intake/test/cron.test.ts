@@ -48,6 +48,16 @@ describe("parseCron", () => {
     expect(cron("@hourly").minutes.size).toBe(1);
   });
 
+  it("rejects inherited macro names instead of throwing", () => {
+    for (const expression of ["constructor", "__proto__", " CONSTRUCTOR "]) {
+      expect(parseCron(expression)).toEqual({
+        ok: false,
+        error: `cron "${expression}" needs five fields (minute hour day month weekday)`,
+      });
+    }
+    expect(cron(" @DAILY ").minutes).toEqual(cron("@daily").minutes);
+  });
+
   it("rejects malformed expressions with the reason", () => {
     const errors = [
       "* * * *",

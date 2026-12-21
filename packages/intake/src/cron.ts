@@ -82,7 +82,9 @@ export function parseCron(
   expression: string,
 ): { ok: true; value: Cron } | { ok: false; error: string } {
   if (typeof expression !== "string") return { ok: false, error: "cron must be a string" };
-  const text = MACROS[expression.trim().toLowerCase()] ?? expression.trim();
+  const trimmed = expression.trim();
+  const macro = trimmed.toLowerCase();
+  const text = (Object.hasOwn(MACROS, macro) ? MACROS[macro] : undefined) ?? trimmed;
   const parts = text.split(/\s+/);
   if (parts.length !== 5)
     return {
