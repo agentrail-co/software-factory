@@ -1,6 +1,6 @@
 module agentrail.dev/cel-spike
 
-go 1.27.4
+go 1.27.5
 
 require (
 	agentrail.dev/cel-wasm v0.0.0
