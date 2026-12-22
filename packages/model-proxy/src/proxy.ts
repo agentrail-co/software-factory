@@ -302,7 +302,9 @@ function requestedOutput(
  * the estimated input if no input count was seen, and for output the larger of what was
  * reported so far and the most the request allowed. This covers a body with no `usage`, a
  * stream that never reports usage, and a stream cut off (by either side) before its closing
- * report.
+ * report. Cache tokens are charged as reported, with their read and write split, so each is
+ * priced at its own rate: they are counted with the input (Anthropic's `message_start`,
+ * Gemini's `usageMetadata`) and don't grow afterwards.
  *
  * A failed request (no answer, or a 4xx/5xx) and a path the provider does not charge for
  * settle at what was reported, which is normally nothing.
@@ -324,6 +326,10 @@ function chargeFor(
           : reservation.estInputTokens,
       outputTokens: Math.max(reported?.outputTokens ?? 0, reservation.maxOutputTokens),
       cacheTokens: reported?.cacheTokens ?? 0,
+      ...(reported?.cacheReadTokens !== undefined && { cacheReadTokens: reported.cacheReadTokens }),
+      ...(reported?.cacheWriteTokens !== undefined && {
+        cacheWriteTokens: reported.cacheWriteTokens,
+      }),
     },
     usageBasis: "reserved",
   };

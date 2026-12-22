@@ -178,6 +178,52 @@ describe("a successful answer with no usage is charged the reserved worst case",
     expect(h.registry.summary("run-1")?.tokens).toBe(57);
   });
 
+  describe("with the cache counts the stream reported, each at its own rate", () => {
+    // $1 per token for input, cache writes cost 1.25x as much and cache reads a tenth.
+    const prices = {
+      "test-model": {
+        inputPerMTok: 1_000_000,
+        outputPerMTok: 2_000_000,
+        cacheReadPerMTok: 100_000,
+        cacheWritePerMTok: 1_250_000,
+      },
+    };
+    const cutOff = (cache: Record<string, number>) =>
+      harness(
+        () =>
+          sseResponse([
+            `event: message_start\n${data({ type: "message_start", message: { usage: { input_tokens: 7, output_tokens: 1, ...cache } } })}`,
+            `event: content_block_delta\n${data({ type: "content_block_delta", delta: { text: "part of the answer" } })}`,
+          ]),
+        { prices },
+      );
+    const budget = { maxTokens: 10_000, maxUsd: 10_000 };
+
+    it("so cache reads aren't billed as input", async () => {
+      const h = cutOff({ cache_read_input_tokens: 1000, cache_creation_input_tokens: 0 });
+      const token = await h.registry.issue(grant({ budget }));
+      const res = await h.handler(chat(token, { stream: true }, "/anthropic/v1/messages"));
+      await res.text();
+      expect(h.records.at(-1)).toMatchObject({
+        usageBasis: "reserved",
+        usage: { inputTokens: 7, outputTokens: 50, cacheTokens: 1000, cacheReadTokens: 1000 },
+      });
+      expect(h.registry.summary("run-1")?.usd).toBeCloseTo(7 + 2 * 50 + 1000 * 0.1);
+    });
+
+    it("so cache writes are never charged less than the provider bills", async () => {
+      const h = cutOff({ cache_read_input_tokens: 0, cache_creation_input_tokens: 1000 });
+      const token = await h.registry.issue(grant({ budget }));
+      const res = await h.handler(chat(token, { stream: true }, "/anthropic/v1/messages"));
+      await res.text();
+      expect(h.records.at(-1)).toMatchObject({
+        usageBasis: "reserved",
+        usage: { inputTokens: 7, outputTokens: 50, cacheTokens: 1000, cacheWriteTokens: 1000 },
+      });
+      expect(h.registry.summary("run-1")?.usd).toBeCloseTo(7 + 2 * 50 + 1000 * 1.25);
+    });
+  });
+
   it("when the client hangs up on a stream before the closing usage report", async () => {
     let cancelled = false;
     const h = harness(() => {

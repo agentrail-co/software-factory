@@ -332,6 +332,31 @@ describe("a streamed gemini response", () => {
     expect(t.final).toBe(false);
   });
 
+  it("charged from the reservation keeps its cached prompt at the cache-read rate", async () => {
+    const token = await registry.issue(grant());
+    upstream.respond((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      // No chunk carries a finish reason, so the request is settled from its reservation.
+      res.end(
+        chunk({
+          usageMetadata: {
+            promptTokenCount: 1000,
+            cachedContentTokenCount: 800,
+            candidatesTokenCount: 3,
+          },
+        }),
+      );
+    });
+    const res = await generate(token, MODEL, "streamGenerateContent", {
+      generationConfig: { maxOutputTokens: 64 },
+    });
+    await res.text();
+    expect(records.at(-1)).toMatchObject({
+      usageBasis: "reserved",
+      usage: { inputTokens: 200, outputTokens: 64, cacheTokens: 800, cacheReadTokens: 800 },
+    });
+  });
+
   it("stays unsettled when no chunk ever reports a finish reason", () => {
     const t = new SseUsageTracker("gemini");
     t.push(new TextEncoder().encode(chunk({ usageMetadata: { promptTokenCount: 5 } })));
