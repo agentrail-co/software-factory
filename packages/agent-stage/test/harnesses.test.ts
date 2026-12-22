@@ -10,7 +10,7 @@ import {
   type ResumeBundle,
 } from "@agentrail/harness";
 import { describe, expect, it } from "vitest";
-import { acrossSandboxes, execHarness, resumesAcrossSandboxes } from "../src/harnesses.ts";
+import { acrossSandboxes, execHarness, harnessModelProvider, resumesAcrossSandboxes } from "../src/harnesses.ts";
 
 const runner = {
   spawn: () => {
@@ -89,5 +89,13 @@ describe("resume across sandboxes", () => {
     await guarded.start({ spec: 1 } as never);
     expect(started).toEqual([{ spec: 1 }]);
     expect((await guarded.resume(bundle("opencode", "fake"), {} as never)).ok).toBe(false);
+  });
+});
+
+
+describe("harnessModelProvider", () => {
+  it("accepts gemini selectors for opencode and pi", () => {
+    expect(harnessModelProvider("opencode", "gemini/gemini-3")).toBe("gemini");
+    expect(harnessModelProvider("pi", "gemini/gemini-3")).toBe("gemini");
   });
 });

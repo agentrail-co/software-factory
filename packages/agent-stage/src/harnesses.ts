@@ -80,7 +80,7 @@ export function harnessModelProvider(
   const selectable = harness === "opencode" || harness === "pi";
   const model = selectable && selector?.includes("/") ? selector : defaultHarnessModel(harness);
   const vendor = model?.split("/")[0];
-  return vendor === "anthropic" || vendor === "openai" ? vendor : undefined;
+  return vendor === "anthropic" || vendor === "openai" || vendor === "gemini" ? vendor : undefined;
 }
 
 /** agentgateway multiplexes all granted targets through one streamable HTTP endpoint. */
