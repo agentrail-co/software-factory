@@ -26,7 +26,7 @@ const loop = {
   until: "search.generation >= 2",
   body: [fanout],
 };
-async function factoryWith(overrides: Record<string, unknown> = {}) {
+async function factoryWith(overrides: Record<string, unknown> = {}, after: unknown[] = []) {
   return compileWith([
     {
       file: ".factory/workflows/search.yaml",
@@ -45,14 +45,14 @@ async function factoryWith(overrides: Record<string, unknown> = {}) {
             },
           },
           approvals: { review: { approvers: { static: ["user:reviewer"] }, binds_to: "change" } },
-          stages: [{ ...loop, ...overrides }],
+          stages: [{ ...loop, ...overrides }, ...after],
         },
       },
     },
   ]);
 }
-async function workflow(overrides: Record<string, unknown> = {}) {
-  const factory = await factoryWith(overrides);
+async function workflow(overrides: Record<string, unknown> = {}, after: unknown[] = []) {
+  const factory = await factoryWith(overrides, after);
   const w = factory.get("perf.search");
   if (!w) throw new Error("Missing workflow");
   return w;
@@ -84,6 +84,41 @@ describe("bounded loop dispatch", () => {
     const resumed = recover(r.events.slice(cut), JSON.parse(JSON.stringify(checkpoint)));
     expect(resumed).toEqual(recover(r.events));
   });
+  it.each([
+    ["names the loop's best", "search.best"],
+    ["names no input", undefined],
+  ])(
+    "merges the loop's best under the approval bound to it when the effect %s",
+    async (_, input) => {
+      const ship = (id: string, effector: string) => ({
+        id,
+        kind: "effect",
+        effector,
+        ...(input !== undefined && { input }),
+      });
+      const r = await simulate(
+        await workflow({}, [
+          { id: "review", kind: "approval", policy: "review" },
+          ship("open_pr", "github.open_pull_request"),
+          ship("merge", "github.merge_pull_request"),
+        ]),
+        { title: "Tune parser" },
+        {},
+      );
+      expect(r.status, JSON.stringify(r.events.slice(-3))).toBe("succeeded");
+      const best = r.events.find((e) => e.type === "loop.completed")?.payload.best;
+      const approval = r.events.find((e) => e.type === "approval.satisfied")?.payload;
+      expect(best?.name).toBe("change");
+      expect(approval?.bindsTo).toEqual([best]);
+      const merge = r.events.find(
+        (e) => e.type === "effect.requested" && e.payload.effect === "github.merge_pull_request",
+      );
+      expect(merge?.payload).toMatchObject({
+        approvalId: approval?.approvalId,
+        artifactHash: best?.hash,
+      });
+    },
+  );
   it("renews the iteration budget when the body finishes at its limit", async () => {
     const factory = await factoryWith({
       iteration_budget: { max_cost_usd: 0.25 },

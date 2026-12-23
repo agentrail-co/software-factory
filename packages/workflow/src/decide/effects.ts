@@ -44,6 +44,9 @@ export function startEffect(
     .at(-1);
   const inputName = stage.input ?? lastApproval?.bindsTo[0]?.name ?? "change";
   const artifact = loopOutput(m.s, inputName);
+  // An approval binds a declared artifact by its name (`binds_to: change`), so it is looked up by
+  // the name of the artifact the input resolved to: `search.best` is a version of `change`.
+  const boundName = artifact?.name ?? inputName;
   // Every gate kind the pinned team policy requires checked exactly this change (P2-R1 H1), by a
   // result of its own (P2-R1b 1).
   const unchecked = artifact?.type === "git/change" ? uncheckedKind(m, artifact.hash) : undefined;
@@ -64,12 +67,12 @@ export function startEffect(
     (guarded || requires) &&
     artifact &&
     m.s.contributors?.length &&
-    !satisfiedFor(m, inputName, artifact.hash, guarded)
+    !satisfiedFor(m, boundName, artifact.hash, guarded)
   ) {
     const lost = Object.values(m.s.approvals).findLast(
       (a) =>
         a.status === "satisfied" &&
-        a.bindsTo.some((b) => b.name === inputName && b.hash === artifact.hash) &&
+        a.bindsTo.some((b) => b.name === boundName && b.hash === artifact.hash) &&
         !independentApproval(m, a),
     );
     if (lost) {
@@ -78,7 +81,7 @@ export function startEffect(
     }
   }
   if (guarded) {
-    const approved = artifact ? satisfiedFor(m, inputName, artifact.hash, true) : undefined;
+    const approved = artifact ? satisfiedFor(m, boundName, artifact.hash, true) : undefined;
     if (!approved || !artifact) {
       block(
         m,
@@ -91,7 +94,7 @@ export function startEffect(
     approval = approved;
   }
   if (requires && approval === undefined) {
-    approval = artifact ? satisfiedFor(m, inputName, artifact.hash) : undefined;
+    approval = artifact ? satisfiedFor(m, boundName, artifact.hash) : undefined;
     if (!approval || !artifact) {
       block(
         m,
