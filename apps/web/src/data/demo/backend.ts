@@ -513,7 +513,12 @@ export function createDemoBackend(opts: DemoBackendOptions): DemoBackend {
         if (!found.found) return found.refusal;
         const { card, row } = found;
         if (q.reason.trim().length < 10) return refuse("reason_required");
-        if (actor.id === r.workItem.requester.id || actor.kind !== "user")
+        const allowSoloSoftResolve =
+          q.kind === "resolve_gate" && row.enforcement === "soft_mandatory";
+        if (
+          actor.kind !== "user" ||
+          (actor.id === r.workItem.requester.id && !allowSoloSoftResolve)
+        )
           return refuse("separation_of_duties");
         if (q.kind === "waive_gate") {
           if (

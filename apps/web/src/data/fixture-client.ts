@@ -669,7 +669,33 @@ export function createFixtureClient(opts: FixtureClientOptions = {}): FixtureCli
       case "retry":
         emit({ type: "run.state_changed", runId, at: at(), state: "queued" });
         return { ok: true, value: undefined };
-      case "resolve_gate":
+      case "resolve_gate": {
+        const hash = run.artifact?.hash;
+        if (!hash || action.artifactHash !== hash)
+          return { ok: false, error: "That version is no longer the current one" };
+        const gate = run.evidence.find((e) => e.gate === action.gate && e.artifactHash === hash);
+        if (!gate) return { ok: false, error: "No such gate on this version" };
+        if (gate.result !== "inconclusive")
+          return { ok: false, error: "Only an inconclusive gate can be resolved" };
+        if (
+          user.kind === "agent" ||
+          (user.id === run.requesterId && gate.enforcement !== "soft_mandatory")
+        )
+          return { ok: false, error: "The requester and the agent can't resolve this gate" };
+        if (action.reason.trim().length < 10)
+          return { ok: false, error: "Write a reason (at least 10 characters)" };
+        emit({
+          type: "gate.result",
+          runId,
+          at: at(),
+          card: {
+            ...gate,
+            result: action.pass ? "pass" : "fail",
+            summary: `Resolved as ${action.pass ? "pass" : "fail"} by ${user.name}: ${action.reason.trim()}`,
+          },
+        });
+        return { ok: true, value: undefined };
+      }
       case "revert":
         return { ok: false, error: "This demo run has no such action; try one of the agent runs" };
     }
