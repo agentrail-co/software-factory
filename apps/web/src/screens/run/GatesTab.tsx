@@ -222,18 +222,28 @@ export type ResolveGateAccess = {
   disabledReason?: string;
 };
 
+/** The status reason of a run waiting for a person to settle an inconclusive gate. */
+const GATE_INCONCLUSIVE_REASON = "gate_inconclusive";
+
 /**
  * Whether the current viewer sees and can use the Resolve gate action on `gate`.
+ * `resolve_gate` only applies while the run waits on an inconclusive gate (`awaiting_input`
+ * with reason `gate_inconclusive`); an inconclusive advisory gate doesn't stop a run, which can
+ * move on to approval with it still inconclusive. Runs that don't report a status reason are
+ * judged by `awaiting_input` alone.
  * In solo mode, the owner can settle their own inconclusive `soft_mandatory` gate;
  * in team mode (and for non-`soft_mandatory` gates), separation of duties still applies.
  */
 export function resolveGateAccess(
   gate: GateEvidence,
-  run: Pick<RunDetail, "state" | "requesterId">,
+  run: Pick<RunDetail, "state" | "requesterId" | "statusReason">,
   canResolve: boolean,
   viewer: { mode: "solo" | "team"; id: string },
 ): ResolveGateAccess {
-  if (!canResolve || ENDED.has(run.state) || gate.result !== "inconclusive") {
+  const waitingOnGate =
+    run.state === "awaiting_input" &&
+    (run.statusReason === undefined || run.statusReason === GATE_INCONCLUSIVE_REASON);
+  if (!canResolve || !waitingOnGate || ENDED.has(run.state) || gate.result !== "inconclusive") {
     return { visible: false, disabled: false };
   }
   const isSelf = viewer.id === run.requesterId;
@@ -633,7 +643,10 @@ export function ResolveGateDialog({
           fullWidth
           disabled={submitting}
           value={outcome}
-          onChange={setOutcome}
+          onChange={(value) => {
+            setOutcome(value);
+            setError("");
+          }}
           options={[
             { value: "fail", label: "Fail" },
             { value: "pass", label: "Pass" },
@@ -643,7 +656,10 @@ export function ResolveGateDialog({
           label="Reason"
           hint="Recorded on the run and shown in the event timeline."
           value={reason}
-          onChange={setReason}
+          onChange={(value) => {
+            setReason(value);
+            setError("");
+          }}
           onSubmitShortcut={() => void send()}
         />
         {error && <p role="alert">{error}</p>}

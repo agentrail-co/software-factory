@@ -167,13 +167,14 @@ export function createFixtureClient(opts: FixtureClientOptions = {}): FixtureCli
     ? createDemoBackend({
         now: () => scheduler.now(),
         log,
+        solo: false,
         runs: [
           ...demoRuns(scheduler.now(), log),
           ...phase2Runs(scheduler.now(), log),
           ...wave4Runs(scheduler.now(), log),
         ],
       })
-    : createDemoBackend({ now: () => scheduler.now() });
+    : createDemoBackend({ now: () => scheduler.now(), solo: true });
   const nodeView = (): NodeView | undefined =>
     team ? demoNodeView(opts.node ?? "coordinator", scheduler.now()) : undefined;
   /** The acting person as the factory sees them: solo, or their directory roles (ADR-0015). */
@@ -677,10 +678,10 @@ export function createFixtureClient(opts: FixtureClientOptions = {}): FixtureCli
         if (!gate) return { ok: false, error: "No such gate on this version" };
         if (gate.result !== "inconclusive")
           return { ok: false, error: "Only an inconclusive gate can be resolved" };
-        if (
-          user.kind === "agent" ||
-          (user.id === run.requesterId && gate.enforcement !== "soft_mandatory")
-        )
+        // Only the solo owner may settle their own inconclusive soft_mandatory gate.
+        const soloOwnerSelf =
+          !team && user.id === DEMO_OWNER.id && gate.enforcement === "soft_mandatory";
+        if (user.kind === "agent" || (user.id === run.requesterId && !soloOwnerSelf))
           return { ok: false, error: "The requester and the agent can't resolve this gate" };
         if (action.reason.trim().length < 10)
           return { ok: false, error: "Write a reason (at least 10 characters)" };

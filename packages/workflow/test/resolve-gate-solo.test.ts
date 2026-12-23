@@ -1,6 +1,6 @@
 import type { FactoryEvent } from "@agentrail/contracts";
 import { describe, expect, it } from "vitest";
-import { agent, owner, requester, reviewer, setup } from "./fixture.ts";
+import { agent, owner, requester, reviewer, type SetupOptions, setup } from "./fixture.ts";
 
 const ofType = <T extends FactoryEvent["type"]>(events: FactoryEvent[], type: T) =>
   events.filter((e): e is Extract<FactoryEvent, { type: T }> => e.type === type);
@@ -194,5 +194,47 @@ describe("solo-mode resolve_gate on inconclusive gates", () => {
         owner,
       ),
     ).toMatchObject({ ok: false, error: { code: "separation_of_duties" } });
+  });
+  it("limits the solo self-resolution exception to the configured owner when other override actors exist", async () => {
+    const other = reviewer;
+    const resolve = (artifactHash: string) =>
+      ({
+        kind: "resolve_gate",
+        gate: "fail_to_pass",
+        artifactHash,
+        pass: true,
+        reason: "Docs-only change; no test file change expected.",
+      }) as const;
+    const inconclusive = {
+      gates: [{ outcome: "inconclusive", gate: "fail_to_pass" }],
+    } satisfies SetupOptions;
+
+    // Another override actor can't settle their own inconclusive soft_mandatory gate.
+    const own = await setup({ ...inconclusive, overrideActors: [owner, other] });
+    const ownRun = await own.submit({ requester: other });
+    await own.drain();
+    const ownHash = (await own.view(ownRun)).artifacts.change?.hash as string;
+    expect((await own.view(ownRun)).current.kind).toBe("inconclusive");
+    expect(await own.act(ownRun, resolve(ownHash), other)).toMatchObject({
+      ok: false,
+      error: { code: "separation_of_duties" },
+    });
+
+    // The same override actor can still settle a gate on a run they didn't request or start.
+    const theirs = await setup({ ...inconclusive, overrideActors: [owner, other] });
+    const theirsRun = await theirs.submit({ requester });
+    await theirs.drain();
+    const theirsHash = (await theirs.view(theirsRun)).artifacts.change?.hash as string;
+    expect((await theirs.act(theirsRun, resolve(theirsHash), other)).ok).toBe(true);
+
+    // The configured owner can still settle their own gate with other override actors configured.
+    const owned = await setup({ ...inconclusive, overrideActors: [owner, other] });
+    const ownedRun = await owned.submit({ requester: owner });
+    await owned.drain();
+    const ownedHash = (await owned.view(ownedRun)).artifacts.change?.hash as string;
+    expect((await owned.act(ownedRun, resolve(ownedHash), owner)).ok).toBe(true);
+    await owned.drain();
+    expect((await owned.view(ownedRun)).current).toMatchObject({ kind: "approval" });
+    expect((await owned.checkLog()).matches).toBe(true);
   });
 });

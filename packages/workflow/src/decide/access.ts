@@ -95,9 +95,9 @@ export function requireSteerer(m: DecisionContext, actor: Principal) {
  * people by every alias they have had.
  *
  * When `allowSoloOwner` is true (settling an inconclusive `soft_mandatory` gate in solo mode,
- * where there is no directory), the configured override actor (the solo owner) may settle their
- * own run — though never the agent or last pusher — so a solo owner isn't deadlocked on issues
- * they labelled themselves.
+ * where there is no directory), the configured owner — and only the owner, not other override
+ * actors — may settle their own run, though never as the agent or last pusher, so a solo owner
+ * isn't deadlocked on issues they labelled themselves.
  */
 export function requireOverride(
   m: DecisionContext,
@@ -106,11 +106,9 @@ export function requireOverride(
 ) {
   const p = parties(m);
   const overriders = m.deps.identity.overrideActors ?? [m.deps.identity.owner];
-  const isSoloOverrider =
-    options?.allowSoloOwner === true &&
-    !m.directory &&
-    overriders.some((x) => samePrincipal(x, actor));
-  const excluded = isSoloOverrider
+  const isSoloOwner =
+    options?.allowSoloOwner === true && !m.directory && samePrincipal(m.deps.identity.owner, actor);
+  const excluded = isSoloOwner
     ? [p.agent, p.lastPusher]
     : [p.requester, p.initiator, p.agent, p.lastPusher, ...p.contributors];
   if (excluded.some((x) => sameParty(m, x, actor)))

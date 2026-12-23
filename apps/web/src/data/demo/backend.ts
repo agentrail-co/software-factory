@@ -87,6 +87,11 @@ export type DemoBackendOptions = {
   /** The seeded runs; default: the nine demo scenarios */
   runs?: AgentRun[];
   log?: Log;
+  /**
+   * Solo mode (the default): the solo owner may settle their own inconclusive `soft_mandatory`
+   * gate. `false` for a team demo, where separation of duties always applies.
+   */
+  solo?: boolean;
 };
 
 const FINAL: ReadonlySet<RunStatus> = new Set<RunStatus>([
@@ -514,7 +519,10 @@ export function createDemoBackend(opts: DemoBackendOptions): DemoBackend {
         const { card, row } = found;
         if (q.reason.trim().length < 10) return refuse("reason_required");
         const allowSoloSoftResolve =
-          q.kind === "resolve_gate" && row.enforcement === "soft_mandatory";
+          opts.solo !== false &&
+          q.kind === "resolve_gate" &&
+          row.enforcement === "soft_mandatory" &&
+          actor.id === OWNER.id;
         if (
           actor.kind !== "user" ||
           (actor.id === r.workItem.requester.id && !allowSoloSoftResolve)

@@ -5,7 +5,7 @@ import { toActionRequest } from "../src/data/actions.ts";
 import type { FactoryClient, RunAction } from "../src/data/client.ts";
 import { toRunDetail } from "../src/data/contract-map.ts";
 import { createDemoBackend } from "../src/data/demo/backend.ts";
-import { OWNER } from "../src/data/demo/scenarios.ts";
+import { OWNER, REQUESTER } from "../src/data/demo/scenarios.ts";
 import { createFixtureClient } from "../src/data/fixture-client.ts";
 import { FactoryProvider } from "../src/data/react.tsx";
 import { actionsOf, type Viewer } from "../src/model/access.ts";
@@ -105,6 +105,42 @@ describe("resolveGateAccess", () => {
     ).toEqual({ visible: true, disabled: false });
   });
 
+  it("hides Resolve gate when the run isn't waiting on an inconclusive gate", () => {
+    const independent = { mode: "team", id: "u_olivia" } as const;
+    // An inconclusive advisory gate doesn't stop the run, which moved on to approval.
+    expect(
+      resolveGateAccess(
+        gate("ai_review", "inconclusive", { enforcement: "advisory" }),
+        { state: "awaiting_approval", requesterId: "u_max" },
+        true,
+        independent,
+      ),
+    ).toEqual({ visible: false, disabled: false });
+    for (const state of ["awaiting_approval", "running", "verifying", "blocked"] as const) {
+      expect(
+        resolveGateAccess(softInconclusive, { state, requesterId: "u_max" }, true, independent),
+      ).toEqual({ visible: false, disabled: false });
+    }
+    // awaiting_input for a question, not for an inconclusive gate.
+    expect(
+      resolveGateAccess(
+        softInconclusive,
+        { state: "awaiting_input", statusReason: "input_requested", requesterId: "u_max" },
+        true,
+        independent,
+      ),
+    ).toEqual({ visible: false, disabled: false });
+    // Waiting on an inconclusive gate: offered.
+    expect(
+      resolveGateAccess(
+        softInconclusive,
+        { state: "awaiting_input", statusReason: "gate_inconclusive", requesterId: "u_max" },
+        true,
+        independent,
+      ),
+    ).toEqual({ visible: true, disabled: false });
+  });
+
   it("hides Resolve gate when capability is missing, gate is not inconclusive, or run ended", () => {
     expect(
       resolveGateAccess(
@@ -142,6 +178,7 @@ describe("GatesTab resolve_gate UI", () => {
         run: {
           ...run,
           state: "awaiting_input",
+          statusReason: "gate_inconclusive",
           requesterId: client.me().id,
           evidence: [
             gate("fail_to_pass", "inconclusive", {
@@ -166,6 +203,7 @@ describe("GatesTab resolve_gate UI", () => {
     const inconclusiveRun: RunDetail = {
       ...run,
       state: "awaiting_input",
+      statusReason: "gate_inconclusive",
       requesterId: "u_max",
       evidence: [
         gate("fail_to_pass", "inconclusive", {
@@ -247,6 +285,48 @@ describe("GatesTab resolve_gate UI", () => {
     expect(html).toContain("Pass");
     expect(html).toContain("Resolve as fail");
     expect(html).toContain('data-reason-ok="false"');
+  });
+});
+
+describe("demo and fixture self-resolution by mode", () => {
+  const settle = (
+    backend: ReturnType<typeof createDemoBackend>,
+    actor: typeof OWNER,
+    gateName: string,
+  ) => {
+    const stored = backend.peek("r_a05");
+    const row = stored?.evidence[0]?.gates.find((g) => g.name === gateName);
+    if (!stored || !row) throw new Error(`Expected ${gateName} gate on r_a05`);
+    stored.workItem.requester = actor;
+    row.enforcement = "soft_mandatory";
+    row.result = "inconclusive";
+    return backend.act(
+      "r_a05",
+      {
+        kind: "resolve_gate",
+        gate: gateName,
+        artifactHash: row.artifactHash,
+        pass: true,
+        reason: "Docs-only change verified manually.",
+      },
+      actor,
+    );
+  };
+
+  it("refuses a team-mode requester settling their own soft_mandatory gate in the demo backend", () => {
+    const team = createDemoBackend({ now: () => NOW, solo: false });
+    expect(settle(team, OWNER, "ai_review")).toMatchObject({ code: "separation_of_duties" });
+    const teamOther = createDemoBackend({ now: () => NOW, solo: false });
+    expect(settle(teamOther, REQUESTER, "ai_review")).toMatchObject({
+      code: "separation_of_duties",
+    });
+    // Solo mode: only the solo owner may settle their own gate.
+    const soloOther = createDemoBackend({ now: () => NOW, solo: true });
+    expect(settle(soloOther, REQUESTER, "ai_review")).toMatchObject({
+      code: "separation_of_duties",
+    });
+    const soloOwner = createDemoBackend({ now: () => NOW });
+    expect(settle(soloOwner, OWNER, "ai_review")).toEqual({ ok: true });
   });
 });
 
