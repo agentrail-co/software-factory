@@ -123,6 +123,12 @@ export function checkPins(root: string, packs: LockedPack[], allowMissing = fals
     }
 }
 export const verifyPinsIfPresent = (root: string) => checkPins(root, readLock(root, false).packs);
+/**
+ * The paths inside `root` that `factory.lock` pins, lowercased as the lock compares them. Empty
+ * without a lock; throws for a lock that doesn't parse.
+ */
+export const pinnedPaths = (root: string): ReadonlySet<string> =>
+  new Set(readLock(root, false).packs.flatMap((p) => p.files.map((f) => f.path.toLowerCase())));
 export const verifyPacks = (repo: string) =>
   attempt(() => {
     const root = join(repo, ".factory"),

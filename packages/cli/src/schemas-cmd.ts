@@ -5,6 +5,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { pinnedPaths } from "@agentrail/config";
 import {
   type EditorOutcome,
   modelineFor,
@@ -90,12 +91,21 @@ function yamlFiles(dir: string): string[] {
   return out.sort();
 }
 
-/** Adds or updates the schema modeline of every YAML file that has a schema. */
-function writeModelines(factoryDir: string, display: string, write: boolean): FileOutcome[] {
+/**
+ * Adds or updates the schema modeline of every YAML file that has a schema. Files a pack pins in
+ * `factory.lock` are left alone: a modeline would change their bytes and break the pin, and the
+ * editor mapping still gives them completion.
+ */
+function writeModelines(
+  factoryDir: string,
+  display: string,
+  write: boolean,
+  pinned: ReadonlySet<string>,
+): FileOutcome[] {
   const out: FileOutcome[] = [];
   for (const abs of yamlFiles(factoryDir)) {
     const rel = toPosix(relative(factoryDir, abs));
-    if (modelineFor(rel) === undefined) continue;
+    if (modelineFor(rel) === undefined || pinned.has(rel.toLowerCase())) continue;
     const text = readFileSync(abs, "utf8");
     const next = withModeline(text, rel);
     if (write && next !== text) writeFileSync(abs, next);
@@ -125,8 +135,17 @@ export function schemas(args: SchemasArgs, rt: CommandRuntime): number {
   }
   const projectDir = dirname(found.root);
   const display = toPosix(relative(projectDir, found.root));
+  let pinned: ReadonlySet<string> = new Set();
+  if (args.modelines) {
+    try {
+      pinned = pinnedPaths(found.root);
+    } catch (error) {
+      rt.err(`factory: ${error instanceof Error ? error.message : String(error)}\n`);
+      return 2;
+    }
+  }
   const files = writeSchemas(found.root, display, { overwrite: true, write: !args.check });
-  if (args.modelines) files.push(...writeModelines(found.root, display, !args.check));
+  if (args.modelines) files.push(...writeModelines(found.root, display, !args.check, pinned));
   let editor: EditorOutcome | undefined;
   if (args.editor) {
     editor = vscodeSettings(projectDir, found.root, { merge: true, write: !args.check });

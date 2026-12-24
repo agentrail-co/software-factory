@@ -2,8 +2,10 @@
  * Offline editor support: the schema copies in `.factory/.schemas/`, the modelines, the VS Code
  * mapping, and `factory schemas` keeping them in step with the CLI.
  */
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { addPack, verifyPacks } from "@agentrail/config";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseArgs } from "../src/args.ts";
 import {
@@ -248,6 +250,34 @@ describe("factory schemas", () => {
     expect(schemas(repo, "--modelines", "--no-editor").stdout).not.toContain("updated");
     // A modeline is a comment: the files still validate.
     expect(run(["validate"], { cwd: repo.dir }).code).toBe(0);
+  });
+
+  it("leaves the files a pack pins alone, so the pins still verify", async () => {
+    const repo = repoOf(MINIMAL);
+    const content = GATE.replace("secret_scan }", "pack_scan }");
+    const sha256 = createHash("sha256").update(content).digest("hex");
+    const source = join(repo.dir, "pack.json");
+    const files = [{ path: "gates/pack_scan.yaml", sha256, content }];
+    writeFileSync(source, JSON.stringify({ name: "scan", version: "1", files }));
+    expect(await addPack(repo.dir, source, async () => {})).toMatchObject({ ok: true });
+
+    const check = schemas(repo, "--check", "--no-editor");
+    expect(check.stdout).not.toContain("pack_scan.yaml");
+    const out = schemas(repo, "--no-editor");
+    expect(out.code).toBe(0);
+    expect(out.stdout).toContain("  updated   .factory/gates/secret_scan.yaml");
+    expect(out.stdout).not.toContain("pack_scan.yaml");
+    expect(readFileSync(join(repo.dir, ".factory/gates/pack_scan.yaml"), "utf8")).toBe(content);
+    expect(await verifyPacks(repo.dir)).toMatchObject({ ok: true });
+    expect(schemas(repo, "--check", "--no-editor").code).toBe(0);
+  });
+
+  it("reports a factory.lock it can't read instead of rewriting pinned files", () => {
+    const repo = repoOf({ ...MINIMAL, ".factory/factory.lock": "{}\n" });
+    const out = schemas(repo, "--no-editor");
+    expect(out.code).toBe(2);
+    expect(out.stderr).toBe("factory: Invalid factory.lock\n");
+    expect(readFileSync(join(repo.dir, ".factory/gates/secret_scan.yaml"), "utf8")).toBe(GATE);
   });
 
   it("prints the snippet to add when the settings file can't be rewritten", () => {
