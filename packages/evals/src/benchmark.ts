@@ -423,8 +423,9 @@ function slugifyCaseId(title: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, "-")
     .replace(/^[^a-z0-9]+/, "")
-    .replace(/([a-z0-9])[^a-z0-9]+$/, "$1")
-    .slice(0, 60);
+    // Cut before trimming the end, so a cut that lands on a separator can't leave it last.
+    .slice(0, 60)
+    .replace(/([a-z0-9])[^a-z0-9]+$/, "$1");
   return slug.length >= 2 ? slug : `case-${Date.now().toString(36)}`;
 }
 

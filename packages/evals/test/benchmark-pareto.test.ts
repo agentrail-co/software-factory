@@ -130,4 +130,22 @@ describe("Benchmark Suite & Pareto Frontier engine", () => {
       expect(dup.ok).toBe(false);
     }
   });
+
+  it("derives a valid id from a long title that is cut at a separator", () => {
+    // The 60th character of these slugs is "-", "." and "_".
+    for (const title of [
+      "Fix the flaky retry test in the webhook delivery queue when the worker is idle",
+      "Fix the flaky retry test in the webhook delivery queue when.idle is set",
+      "Fix the flaky retry test in the webhook delivery queue when_idle is set",
+    ]) {
+      const added = appendCaseToBenchmarkSuite(SUITE, {
+        title,
+        expectedGates: { unit_tests: "pass" },
+      });
+      expect(added).toMatchObject({
+        ok: true,
+        caseSpec: { id: "fix-the-flaky-retry-test-in-the-webhook-delivery-queue-when" },
+      });
+    }
+  });
 });
