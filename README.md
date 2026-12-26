@@ -80,7 +80,7 @@ Covered by a dedicated Docker red-team suite (`packages/redteam/`) that pits a s
 **Locally**, with the same sample data. No API key, Docker, or GitHub account is required.
 
 ```sh
-npx agentrail-factory@0.3.0 up --demo     # Node 18+; or, after installing below: factory up --demo
+npx agentrail-factory@0.2.1 up --demo     # Node 18+; or, after installing below: factory up --demo
 ```
 
 Or from a release archive:
@@ -97,7 +97,7 @@ Or from a release archive:
 | iOS App (TestFlight) | Ping us in the [**AgentRail Discord**](https://discord.gg/8jQhK2pZE) for a TestFlight invite |
 | CLI — macOS and Linux | `curl -fsSL https://get.agentrail.co \| sh` |
 | CLI — Windows (PowerShell) | `irm https://get.agentrail.co/install.ps1 \| iex` |
-| CLI — npm (Node 18+) | `npm i -g agentrail-factory`, or run once with `npx agentrail-factory@0.3.0 up --demo` |
+| CLI — npm (Node 18+) | `npm i -g agentrail-factory`, or run once with `npx agentrail-factory@0.2.1 up --demo` |
 | Release archives | [GitHub Releases](https://github.com/agentrail-co/software-factory/releases) with `SHA256SUMS` ([verify](docs/release.md#verify-downloaded-archives)) |
 
 The CLI installers verify the archive against `SHA256SUMS` before installing. Read [Release & install channels](docs/release.md) for options such as `--version`, enrollment and running as a service. Then run `factory doctor` in your repository to check its prerequisites.
@@ -248,7 +248,7 @@ Coming from Symphony, Attractor, or custom agent loops? Read [Moving from Sympho
 
 ## Project Status
 
-Software Factory is **pre-1.0** (version `0.3.0`). The `factory/v1beta1` configuration schemas may still evolve before freeze.
+Software Factory is **pre-1.0** (version `0.5.0`). The `factory/v1beta1` configuration schemas may still evolve before freeze.
 
 **Live verification status:** The full issue → agent → offline verifier → GitHub App Check Runs → human approval → merged PR loop has **not** yet been verified end-to-end with a real GitHub App (live agent execution through Draft PR creation has been exercised with a personal token, where separation of duties blocks self-approval). Slack, Linear, Sentry, PagerDuty, web push, MCP OAuth, OpenCode/Pi live runs, multi-attempt fanout, and multi-machine tailnet sync are covered by automated tests on recorded fixtures and fakes, not yet live services. See [`CHANGELOG.md`](CHANGELOG.md) for the complete status table.
 
