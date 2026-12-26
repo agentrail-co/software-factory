@@ -11,11 +11,11 @@
   },
   "dependencies": {
     "@agentrail/contracts": "workspace:*",
-    "@hono/node-server": "2.1.11",
+    "@hono/node-server": "2.1.13",
     "ajv": "8.20.0",
     "dockerode": "5.0.1",
     "hono": "4.13.21",
-    "kysely": "0.29.9",
+    "kysely": "0.29.10",
     "yaml": "2.9.1"
   },
   "devDependencies": {
