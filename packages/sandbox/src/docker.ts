@@ -58,7 +58,7 @@ const unsupportedQuota =
 export function createDockerProvider(options: {
   image: string;
   containerNamePrefix?: string;
-  /** Apply the untrusted verifier's user and kernel restrictions. */
+  /** Run as the untrusted verifier's non-root user, with a default pids limit. */
   untrusted?: boolean;
   /** Locally built, trusted factory-net gateway image. Used only for non-empty allowlists. */
   gatewayImage?: string;
@@ -207,7 +207,6 @@ export function createDockerProvider(options: {
       secretInjection: !!options.resolveSecret,
     }),
     async provision(id, spec: DockerSandboxSpec) {
-      const allowlist = spec.network?.mode === "allowlist";
       if (spec.devcontainer !== undefined && spec.image === undefined) {
         throw new SandboxError("invalid", "Resolve devcontainer to an image before provisioning");
       }
@@ -225,8 +224,7 @@ export function createDockerProvider(options: {
       if (options.untrusted) {
         args.push("--user", "65534:65534", "--env", "HOME=/tmp");
       }
-      if (options.untrusted || allowlist)
-        args.push("--cap-drop=ALL", "--security-opt=no-new-privileges");
+      args.push("--cap-drop=ALL", "--security-opt=no-new-privileges");
       if (spec.network?.mode !== "allow-all")
         args.push(...emptyProxyEnvironment, "--network", "none");
       const pids = spec.resources?.pids ?? (options.untrusted ? 512 : undefined);
