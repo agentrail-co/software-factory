@@ -57,29 +57,58 @@ export function parseInline(text: string): Inline[] {
   return out;
 }
 
+/**
+ * A heading's text without its optional closing run of "#". The run counts only when it is the
+ * whole text or follows whitespace, so "C#" keeps its "#".
+ */
+function headingText(rest: string): string {
+  const text = rest.trimEnd();
+  let end = text.length;
+  while (end > 0 && text[end - 1] === "#") end--;
+  if (end === text.length || (end > 0 && !/\s/.test(text[end - 1] as string))) return text;
+  return text.slice(0, end).trimEnd();
+}
+
 export function parseMarkdown(text: string): MdLine[] {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   // A trailing newline ends the last line; it isn't one more empty line
   if (lines.at(-1) === "") lines.pop();
   const out: MdLine[] = [];
-  let fenced = false;
+  /** The run that opened the current code block, such as "```" or "~~~~" */
+  let fence: string | undefined;
   for (const [i, source] of lines.entries()) out.push(classify(source, i + 1));
   return out;
 
   function classify(source: string, line: number): MdLine {
     const plain = (kind: MdLine["kind"]): MdLine => ({ line, kind, source, inline: [] });
-    if (/^\s*(```|~~~)/.test(source)) {
-      fenced = !fenced;
+    const run = /^\s*(`{3,}|~{3,})/.exec(source);
+    const marker = run?.[1];
+    const after = run ? source.slice(run[0].length) : "";
+    if (fence !== undefined) {
+      // Only the same character, at least as long and alone on its line, closes the block
+      if (
+        marker !== undefined &&
+        marker[0] === fence[0] &&
+        marker.length >= fence.length &&
+        after.trim() === ""
+      ) {
+        fence = undefined;
+        return plain("fence");
+      }
+      return { ...plain("code"), inline: [{ t: "text", text: source }] };
+    }
+    // A backtick fence's info string can't contain a backtick: "```a```" is inline code
+    if (marker !== undefined && !(marker[0] === "`" && after.includes("`"))) {
+      fence = marker;
       return plain("fence");
     }
-    if (fenced) return { ...plain("code"), inline: [{ t: "text", text: source }] };
     if (source.trim() === "") return plain("blank");
-    const heading = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(source);
+    const heading = /^(#{1,6})\s+(.*)$/.exec(source);
     if (heading)
       return {
         ...plain("heading"),
         level: (heading[1] as string).length,
-        inline: parseInline(heading[2] as string),
+        inline: parseInline(headingText(heading[2] as string)),
       };
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(source)) return plain("rule");
     const item = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(source);

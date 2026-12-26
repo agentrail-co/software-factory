@@ -88,6 +88,46 @@ describe("markdown, line by line", () => {
     expect(parseInline("[mail](mailto:a@example.com)")[0]).toMatchObject({ t: "link" });
   });
 
+  it("closes a code block only on a matching fence", () => {
+    const kinds = (lines: string[]) => parseMarkdown(lines.join("\n")).map((l) => l.kind);
+    // A README change quoted in a plan: the inner fences are code, not the end of the block
+    const quoted = parseMarkdown(
+      ["````md", "```sh", "# a shell comment", "```", "````", "## Next"].join("\n"),
+    );
+    expect(quoted.map((l) => l.kind)).toEqual([
+      "fence",
+      "code",
+      "code",
+      "code",
+      "fence",
+      "heading",
+    ]);
+    expect(quoted[2]?.inline).toEqual([{ t: "text", text: "# a shell comment" }]);
+    // The other character never closes a block, so what follows the block isn't code
+    expect(kinds(["~~~", "```js", "~~~", "- after"])).toEqual(["fence", "code", "fence", "item"]);
+    expect(kinds(["```", "~~~", "```", "after"])).toEqual(["fence", "code", "fence", "text"]);
+    // A closing fence is alone on its line, and may be longer than the opening one
+    expect(kinds(["```", "```ts", "````  ", "after"])).toEqual(["fence", "code", "fence", "text"]);
+    // A backtick info string can't hold a backtick: this is inline code, not a fence
+    expect(kinds(["```x``` stays text", "after"])).toEqual(["text", "text"]);
+    // A block that is never closed runs to the end, as before
+    expect(kinds(["```", "# not a heading"])).toEqual(["fence", "code"]);
+  });
+
+  it("keeps a heading's trailing # unless whitespace sets it apart", () => {
+    const heading = (source: string) => parseMarkdown(source)[0];
+    expect(heading("## Port the client to C#")).toMatchObject({
+      kind: "heading",
+      level: 2,
+      inline: [{ t: "text", text: "Port the client to C#" }],
+    });
+    expect(heading("### F#")?.inline).toEqual([{ t: "text", text: "F#" }]);
+    expect(heading("## Retries ##  ")?.inline).toEqual([{ t: "text", text: "Retries" }]);
+    expect(heading("## Retries")?.inline).toEqual([{ t: "text", text: "Retries" }]);
+    expect(heading("## ##")).toMatchObject({ kind: "heading", inline: [] });
+    expect(heading("####### seven")?.kind).toBe("text");
+  });
+
   it("numbers the demo plan the way its comments refer to it", () => {
     const lines = parseMarkdown(BLOB_TEXT.planWebhookV1.text);
     expect(lines[12]).toMatchObject({ line: 13, kind: "item" });
