@@ -1,9 +1,10 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { isAbsolute, join, resolve, sep } from "node:path";
+import { parseGlobs, parsePathsFile } from "@agentrail/gates";
 import { nameHint } from "../hints.ts";
 import type { Reporter } from "../report.ts";
 import type { Kind } from "../seams.ts";
-import { hasTemplate, isRec, matchPath, suggest, walkStrings } from "../util.ts";
+import { hasTemplate, isRec, matchPath, type Rec, suggest, walkStrings } from "../util.ts";
 import { type DocEntry, entriesOf, type Workspace } from "../workspace.ts";
 import type { Effective } from "./extends.ts";
 
@@ -93,6 +94,167 @@ const CROSS_FILE: ReadonlySet<Target> = new Set([
   "pool",
 ]);
 
+/**
+ * A `builtin.protected_paths` gate's `paths_file`, checked the way the gate reads it at run
+ * time: the file must exist under `.factory/`, be a regular file (a symlink's target path
+ * would be parsed as the glob list, protecting nothing), and hold only globs the gate can
+ * read. Without this, `factory validate` and `factory doctor` report ok and every
+ * `factory gate run` then errors on the hard-mandatory gate. The working tree is read here;
+ * the gate reads the base revision, so this catches the mistake before it is committed.
+ */
+/**
+ * A `paths_file` the gate would accept: a plain relative path that stays under `.factory/`,
+ * judged the way `safeRelative` in @agentrail/verify judges change paths, plus absolute
+ * containment once resolved.
+ */
+function safePathsFile(root: string, file: string): boolean {
+  if (
+    file === "" ||
+    file.startsWith("/") ||
+    file.includes("\\") ||
+    file.includes("\0") ||
+    isAbsolute(file) ||
+    /^[A-Za-z]:/.test(file)
+  )
+    return false;
+  if (!file.split("/").every((part) => part !== "" && part !== "." && part !== "..")) return false;
+  const base = resolve(root);
+  return resolve(base, file).startsWith(base + sep);
+}
+
+function checkProtectedPathsFiles(
+  ws: Workspace,
+  entry: DocEntry,
+  kind: Kind,
+  effective: Effective | undefined,
+  r: Reporter,
+): void {
+  if (ws.single || !isRec(entry.data)) return;
+  const specs: Array<{ spec: Rec; path: string[] }> = [];
+  if (kind === "Gate" && isRec(entry.data.spec))
+    specs.push({ spec: entry.data.spec, path: ["spec", "paths_file"] });
+  if (kind === "WorkflowTemplate" && isRec(entry.data.spec) && isRec(entry.data.spec.gates)) {
+    // A workflow overlay may only patch `paths_file` and inherit `kind` (and inline `paths`)
+    // from its base, as the `factory init` overlay does, so resolve each gate this file
+    // declares or patches through the effective spec and fall back to the raw gate. Gates the
+    // overlay doesn't mention are checked on the base file that declares them. The diagnostic
+    // pointer stays on this file's `paths_file`.
+    const effectiveGates =
+      effective !== undefined && isRec(effective.spec.gates) ? effective.spec.gates : undefined;
+    for (const [name, gate] of Object.entries(entry.data.spec.gates)) {
+      if (!isRec(gate)) continue;
+      const merged = effectiveGates?.[name];
+      specs.push({
+        spec: isRec(merged) ? merged : gate,
+        path: ["spec", "gates", name, "paths_file"],
+      });
+    }
+  }
+
+  for (const { spec, path } of specs) {
+    if (spec.kind !== "builtin.protected_paths") continue;
+    const file = spec.paths_file;
+    if (typeof file !== "string" || hasTemplate(file)) continue;
+    if (!safePathsFile(ws.root, file)) {
+      r.add(
+        entry,
+        "error",
+        "invalid-paths-file",
+        `paths_file ${JSON.stringify(file)} must be a path relative to .factory/ and stay inside it; the protected_paths gate refuses it`,
+        path,
+      );
+      continue;
+    }
+    const display = `${ws.rootDisplay}/${file}`;
+    // A symlinked parent directory escapes `.factory/` just as a symlinked file does, and
+    // `lstatSync` on the file itself wouldn't see it, so walk the intermediate segments.
+    const segments = file.split("/");
+    let symlinkedParent: string | undefined;
+    for (let i = 1; i < segments.length; i++) {
+      try {
+        if (lstatSync(join(ws.root, ...segments.slice(0, i))).isSymbolicLink())
+          symlinkedParent = segments.slice(0, i).join("/");
+      } catch {
+        break; // a missing parent is reported as a missing file below
+      }
+      if (symlinkedParent !== undefined) break;
+    }
+    if (symlinkedParent !== undefined) {
+      r.add(
+        entry,
+        "error",
+        "invalid-paths-file",
+        `paths_file ${file} passes through the symlinked directory ${symlinkedParent}; protected_paths needs a regular file under ${ws.rootDisplay}/`,
+        path,
+      );
+      continue;
+    }
+    let stat: ReturnType<typeof lstatSync>;
+    try {
+      stat = lstatSync(join(ws.root, file));
+    } catch {
+      r.add(
+        entry,
+        "error",
+        "missing-paths-file",
+        `paths_file ${file} not found under ${ws.rootDisplay}/; the protected_paths gate errors on every run without it`,
+        path,
+      );
+      continue;
+    }
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      r.add(
+        entry,
+        "error",
+        "invalid-paths-file",
+        `paths_file ${file} is ${stat.isSymbolicLink() ? "a symlink" : "not a regular file"}; protected_paths needs a regular file under ${ws.rootDisplay}/`,
+        path,
+      );
+      continue;
+    }
+    let text: string;
+    try {
+      text = readFileSync(join(ws.root, file), "utf8");
+    } catch {
+      r.add(
+        entry,
+        "error",
+        "missing-paths-file",
+        `paths_file ${file} could not be read under ${ws.rootDisplay}/; the protected_paths gate errors on every run without it`,
+        path,
+      );
+      continue;
+    }
+    const patterns = parsePathsFile(text);
+    // The line each glob came from, mirroring parsePathsFile's trimming and skipping.
+    const lines = text
+      .split(/\r?\n/)
+      .map((line, i) => ({ glob: line.trim(), line: i + 1 }))
+      .filter(({ glob }) => glob !== "" && !glob.startsWith("#"));
+    for (const bad of parseGlobs(patterns).invalid) {
+      // Consume the matched line, so a repeated invalid glob reports each occurrence's line.
+      const index = lines.findIndex(({ glob }) => glob === bad.pattern);
+      const at = index === -1 ? undefined : lines.splice(index, 1)[0];
+      r.add(
+        entry,
+        "error",
+        "invalid-paths-glob",
+        `${display}${at === undefined ? "" : `:${at.line}`}: protected-path glob ${JSON.stringify(bad.pattern)} could not be read (${bad.error}); the protected_paths gate refuses it`,
+        path,
+      );
+    }
+    const inline = Array.isArray(spec.paths) ? spec.paths.length : 0;
+    if (patterns.length === 0 && inline === 0)
+      r.add(
+        entry,
+        "error",
+        "empty-paths-file",
+        `paths_file ${file} holds no globs and the gate sets no inline paths; the protected_paths gate errors with "No protected paths are configured"`,
+        path,
+      );
+  }
+}
+
 export function checkReferences(
   ws: Workspace,
   entry: DocEntry,
@@ -100,6 +262,7 @@ export function checkReferences(
   effective: Effective | undefined,
   r: Reporter,
 ): void {
+  checkProtectedPathsFiles(ws, entry, kind, effective, r);
   const names = new Map<Target, Set<string>>();
   const repoNames = (k: Kind) => new Set(entriesOf(ws, k).flatMap((e) => (e.name ? [e.name] : [])));
   names.set("profile", repoNames("TaskProfile"));
