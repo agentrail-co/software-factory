@@ -245,6 +245,12 @@ async function listsCallsAndIsRefused(tailnet: boolean) {
   expect(
     new Set(coordinator.lines.filter((l) => l.event === "upstream").map((l) => l.tool)),
   ).toEqual(new Set(["list_issues"]));
+  // The worker's step can return before the coordinator's refusal line has been read from its
+  // pipe, so wait for the line; the exact-shape check below then keeps what it always asserted.
+  await coordinator.waitFor(
+    (l) => l.event === "gateway" && l.method === "tools/call" && l.outcome === "not_allowed",
+    "the gateway's refusal of the tool outside the grant",
+  );
   expect(coordinator.lines).toContainEqual({
     event: "gateway",
     method: "tools/call",
@@ -275,7 +281,12 @@ async function listsCallsAndIsRefused(tailnet: boolean) {
     gateway: { status: 200, error: "upstream authorization failed" },
   });
   if (tailnet) expect(dead).toMatchObject({ relay: { status: 403 } });
-  // The gateway refused it because the broker did: no exchange after the lease.
+  // The gateway refused it because the broker did: no exchange after the lease. The coordinator
+  // logs it after the probe the worker already saw, so wait for the line like the one above.
+  await coordinator.waitFor(
+    (l) => l.event === "gateway" && l.method === "tools/call" && l.outcome === "exchange_refused",
+    "the gateway's refusal of the exchange once the lease has ended",
+  );
   expect(coordinator.lines).toContainEqual({
     event: "gateway",
     method: "tools/call",
