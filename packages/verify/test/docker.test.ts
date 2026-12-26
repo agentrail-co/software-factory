@@ -34,15 +34,12 @@ if (!docker && process.env.CI !== "true")
     "packages/verify docker.test.ts: skipped, no Docker daemon (CI=true makes this fail)",
   );
 
-async function leftovers(): Promise<string[]> {
-  const { stdout } = await exec("docker", [
-    "ps",
-    "-a",
-    "--filter",
-    `name=${PREFIX}`,
-    "--format",
-    "{{.Names}}",
-  ]);
+async function leftovers(timeoutMs?: number): Promise<string[]> {
+  const { stdout } = await exec(
+    "docker",
+    ["ps", "-a", "--filter", `name=${PREFIX}`, "--format", "{{.Names}}"],
+    { timeout: timeoutMs ?? 0, encoding: "utf8" },
+  );
   return stdout.split("\n").filter(Boolean);
 }
 
@@ -112,7 +109,19 @@ suite("verify pipeline with the Docker verifier", () => {
       });
       for (const e of log.events) expect(validate("Event", e).ok).toBe(true);
       expect(projectLedger(log.events).map((e) => e.verifyOnly)).toEqual([true, true]);
-      expect(await leftovers()).toEqual([]);
+      // The provider returns once a container's removal is under way (sandbox/docker.ts), so on a
+      // small runner the last rm can still be reaping a large writable layer here: poll for the
+      // empty list instead of reading it once. Each listing is bounded by the time left, so a
+      // hanging docker ps cannot stretch the wait past the deadline.
+      const deadline = Date.now() + 30_000;
+      let remaining = await leftovers();
+      while (remaining.length > 0 && Date.now() < deadline) {
+        await new Promise((wake) => setTimeout(wake, Math.min(500, deadline - Date.now())));
+        const left = deadline - Date.now();
+        if (left <= 0) break;
+        remaining = await leftovers(left);
+      }
+      expect(remaining).toEqual([]);
     } finally {
       await gh.close();
     }
