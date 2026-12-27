@@ -1,7 +1,8 @@
+import { stripVTControlCharacters } from "node:util";
 import { compile, evaluate, fromValue, toVariables } from "@agentrail/cel";
-import type { GateContext, GateEvaluator } from "@agentrail/gates";
+import { failureFingerprint, type GateContext, type GateEvaluator } from "@agentrail/gates";
 import { VerifierError } from "./checkout.ts";
-import { inExecution, RUNNER_IMAGE_HINT } from "./workspace.ts";
+import { inExecution, RUNNER_IMAGE_HINT, redactCredentials } from "./workspace.ts";
 
 export function shellQuote(arg: string) {
   return `'${arg.replaceAll("'", "'\\''")}'`;
@@ -25,6 +26,64 @@ function render(template: string, bindings: Record<string, unknown>): string {
     }
     return String(result.value);
   });
+}
+
+/** The workspace keeps this much of each stream, from the start. */
+const STREAM_LIMIT = 64 * 1024;
+/** Per stream, so a noisy one can't push the other out. Both fit the engine's cap on `detail`. */
+const EXCERPT_CHARS = 3_500;
+
+/**
+ * Output has plain words after "basic" and "bearer", such as a test named "basic addition works".
+ * So this takes any value after "Authorization:", and elsewhere only 16 or more characters with a
+ * digit before a letter, four digits in a row, or base64 padding.
+ */
+const AUTHORIZATION =
+  /(?<=\bauthorization[\\"']*\s*[:=]\s*[\\"']*)(?:Bearer|Basic)\s+[\w.~+/=-]+|\b(?:Bearer|Basic)\s+(?=[\w.~+/=-]*(?:\d[a-z]|\d{4}|[a-z\d]={1,2}(?![\w.~+/=-])))[\w.~+/=-]{16,}/gi;
+
+/** A stream without colors or credentials. Redacts before anything else cuts the text. */
+function cleanOutput(stream: string): string {
+  let text = stripVTControlCharacters(stream);
+  // A full stream may end in half a credential, which no pattern matches. Drop its last line.
+  if (Buffer.byteLength(stream) >= STREAM_LIMIT - 8)
+    text = text.slice(0, text.lastIndexOf("\n") + 1);
+  // Private keys and GitHub's newer tokens, which the shared patterns don't have.
+  text = text
+    .replace(
+      /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+      "[redacted]",
+    )
+    .replace(/\bgithub_pat_\w+/g, "[redacted]");
+  return redactCredentials(text, AUTHORIZATION).trim();
+}
+
+/** The end of a stream, where a log usually says what went wrong, from the start of a line. */
+function excerpt(text: string): string {
+  if (text.length <= EXCERPT_CHARS) return text;
+  const end = text.slice(-EXCERPT_CHARS);
+  return `[earlier output omitted]\n${end.slice(end.indexOf("\n") + 1)}`;
+}
+
+/** Blanks what changes between two runs of the same failure. */
+function normalizeLine(line: string): string {
+  return (
+    line
+      .replace(/(?:\/private)?(?:\/var)?\/tmp\/[^\s/:()'"]+/g, "<tmp>")
+      .replace(/(?:\/private)?\/var\/folders\/[^\s/]+\/[^\s/]+\/T\/[^\s/:()'"]+/g, "<tmp>")
+      .replace(/\b[A-Z]:\\[^\s:]*?\\Temp\\[^\s\\:()'"]+/gi, "<tmp>")
+      .replace(/\b(?:0x[0-9a-f]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b/gi, "<id>")
+      .replace(/\b(?=[a-f]*\d)[0-9a-f]{7,}\b/gi, "<id>")
+      .replace(/\b(?:\d{4}-\d\d-\d\d[T ])?\d\d:\d\d:\d\d(?:[.,]\d+)?Z?/g, "<time>")
+      .replace(/\b\d+(?:\.\d+)?\s?(?:ns|[uµμ]s|ms|s|secs?|seconds?|m|mins?|minutes?)\b/gi, "<time>")
+      // `a.ts:4:7`, `a.ts(4,7)`, `line 4`, ESLint's `4:7  error` and a code frame's `4 | code`.
+      .replace(/(\.\w+):\d+(?::\d+)?/g, "$1")
+      .replace(/\(\d+,\d+\)/g, "")
+      .replace(/\bline \d+/gi, "line")
+      .replace(/^\s*\d+:\d+(?=\s)/, "")
+      .replace(/^(\W*)\d+(?=\s*\|)/, "$1")
+      .replace(/\s+/g, " ")
+      .trim()
+  );
 }
 
 export function createCommandEvaluator(
@@ -56,10 +115,26 @@ export function createCommandEvaluator(
           },
           signal,
         );
-        if (result.reason === "timeout")
-          return { result: "fail", summary: "Command timed out", reproduce };
-        if (result.reason !== "exit")
+        if (result.reason !== "exit" && result.reason !== "timeout")
           return { result: "error", summary: "Command did not exit normally", reproduce };
+        const streams = [result.stdout, result.stderr].map(cleanOutput).filter(Boolean);
+        const detail = streams.length > 0 ? { detail: streams.map(excerpt).join("\n") } : {};
+        if (result.reason === "timeout")
+          return {
+            result: "fail",
+            summary: "Command timed out",
+            ...detail,
+            reproduce,
+            // As the engine's own gate timeout. Where the output stopped is chance.
+            fingerprint: await failureFingerprint(ctx.gate.name, ["timeout"]),
+          };
+        const failed = result.code !== 0 && {
+          ...detail,
+          fingerprint: await failureFingerprint(ctx.gate.name, [
+            `exit:${result.code}`,
+            ...streams.flatMap((text) => text.split(/[\r\n]+/).map(normalizeLine)),
+          ]),
+        };
         return {
           result: result.code === 0 ? "pass" : "fail",
           summary:
@@ -67,6 +142,7 @@ export function createCommandEvaluator(
               ? `Command exited with code ${result.code}. ${RUNNER_IMAGE_HINT}.`
               : `Command exited with code ${result.code}`,
           reproduce,
+          ...failed,
           metrics: { durationMs: result.durationMs },
         };
       });
