@@ -9,6 +9,7 @@ import {
   bindForgeDirectory,
   connectGitLab,
   type ForgeFetch,
+  forgeCloneUrl,
   GITLAB_EFFECTOR_SHAPES,
   gitLabEffectors,
   gitLabGitAuth,
@@ -263,6 +264,35 @@ describe("GitLab effectors, git and repository", () => {
       authorization: `Basic ${btoa(`oauth2:${TOKEN}`)}`,
     });
     expect(await auth(new URL("https://github.com/acme/tools.git"), signal)).toBeUndefined();
+  });
+
+  // #415: change reading and fan-out integration ask for the clone URL by slug. A GitLab project
+  // keeps its id across a rename and leaves the old path free, so the URL is confirmed against the
+  // bound id every time instead of being built from a recorded slug.
+  it("resolves a clone URL only for the project it bound, by id", async () => {
+    const routes: Record<string, unknown> = { ...recorded };
+    const { forge, fake } = connect(routes);
+    const cloneUrl = forgeCloneUrl(await forge);
+    const signal = AbortSignal.timeout(5_000);
+    const before = fake.calls.length;
+    expect(await cloneUrl("acme/tools", signal)).toBe(`${ORIGIN}/acme/tools.git`);
+    // It was read by id, the identity the effectors and dispatch act on.
+    expect(fake.calls.slice(before).map((c) => new URL(c.url).pathname)).toEqual([
+      "/api/v4/projects/42",
+    ]);
+    // Another repository is never cloned, whatever a recorded work item says.
+    await expect(cloneUrl("acme/other", signal)).rejects.toThrow(
+      "only acme/tools is configured for GitLab",
+    );
+    // A rename: the bound id now answers to another path, so the old one is refused with the
+    // restart that rebinds it, not handed to git.
+    routes["projects/42"] = { id: 42, path_with_namespace: "acme/renamed", default_branch: "main" };
+    await expect(cloneUrl("acme/tools", signal)).rejects.toThrow("--repo acme/renamed");
+    // And the scheduler's own lookup refuses the same case, through the same check.
+    expect(await gitLabRepoResolver(await forge)("acme/tools", signal)).toMatchObject({
+      ok: false,
+      error: { code: "repo_unreadable" },
+    });
   });
 
   it("resolves the configured project's default branch and tip, and nothing else", async () => {

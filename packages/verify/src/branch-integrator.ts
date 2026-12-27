@@ -15,7 +15,12 @@ import {
 export type GitBranchIntegratorOptions = {
   /** The coordinator's Git proxy and repository access configuration. */
   proxy: GitProxy;
-  cloneUrl(repo: string): string;
+  /**
+   * Where the integration's upstream repository is. It may resolve, so that a forge whose
+   * repository identity is a number rather than a path can confirm the bound repository still
+   * answers to this slug before the merge is pushed, and refuse (reject) when it does not (#415).
+   */
+  cloneUrl(repo: string, signal?: AbortSignal): string | Promise<string>;
   gitCredential(repo: string, signal: AbortSignal): ReturnType<GitSessionRequest["credential"]>;
   /** Private coordinator state. Omit for an ephemeral integration without cache or receipt reuse. */
   cacheDir?: string;
@@ -377,7 +382,17 @@ export function createGitBranchIntegrator(options: GitBranchIntegratorOptions): 
         if (!validRequest(request))
           return fail("invalid_integration", "Partition commits or integration refs are invalid");
         signal.throwIfAborted();
-        const upstream = options.cloneUrl(request.repo);
+        let upstream: string;
+        try {
+          upstream = await options.cloneUrl(request.repo, signal);
+        } catch (error) {
+          if (signal.aborted)
+            return fail("integration_interrupted", "Git integration was interrupted", true);
+          // The repository identity is the coordinator's own check: its refusal names the
+          // project and the restart that rebinds it, and carries no credential (#415).
+          const why = error instanceof Error ? `: ${error.message}` : "";
+          return fail("repo_unresolved", `Could not resolve the repository to integrate${why}`);
+        }
         const format = request.baseSha.length === 64 ? "sha256" : "sha1";
         const stateDir = options.cacheDir ? resolve(options.cacheDir) : undefined;
         const cache = stateDir

@@ -191,6 +191,41 @@ export function forgejoGitAuth(
   };
 }
 
+/**
+ * The bound repository, with the instance's numeric id confirmed against the one startup bound
+ * (#94). A Forgejo repository keeps its id across a rename and leaves its old path free for
+ * another repository, so every path that reaches git is checked here rather than trusted from a
+ * recorded slug (#415).
+ */
+export async function forgejoBoundRepository(
+  forge: ForgejoForge,
+  signal: AbortSignal,
+): Promise<{ ok: true; value: Record<string, unknown> } | { ok: false; error: string }> {
+  const path = `repos/${forge.binding.repo.split("/").map(encodeURIComponent).join("/")}`;
+  const repo = record(await get(forge, path, signal), "a repository");
+  // The startup binding verified this repository's instance: the git handoff keeps that
+  // identity, so a replacement at the configured path is refused, not adopted (#94).
+  if (String(repo.id) !== forge.binding.repoId)
+    return {
+      ok: false,
+      error: `the repository at ${forge.binding.repo} is no longer id ${forge.binding.repoId}`,
+    };
+  const name = repo.full_name;
+  if (typeof name !== "string" || !name) return { ok: false, error: "no path" };
+  // The path must also still be the one startup bound: the git proxy checks the clone URL
+  // against the work item's recorded slug, and work items record the startup path, so a
+  // rename is refused here, with the restart that rebinds it, instead of a URL the proxy
+  // would refuse (#94).
+  if (name !== forge.binding.repo)
+    return {
+      ok: false,
+      error:
+        `the repository is now ${name}: restart with --repo ${name} and a fresh --state-dir ` +
+        `(the recorded work names the old path)`,
+    };
+  return { ok: true, value: repo };
+}
+
 /** The scheduler's repository lookup: the repository's default branch and its tip. */
 export function forgejoRepoResolver(forge: ForgejoForge) {
   return async (
@@ -209,25 +244,9 @@ export function forgejoRepoResolver(forge: ForgejoForge) {
       return unreadable(`only ${forge.binding.repo} is configured for Forgejo`);
     try {
       const path = `repos/${forge.binding.repo.split("/").map(encodeURIComponent).join("/")}`;
-      const repo = record(await get(forge, path, signal), "a repository");
-      // The startup binding verified this repository's instance: the git handoff keeps that
-      // identity, so a replacement at the configured path is refused, not adopted (#94).
-      if (String(repo.id) !== forge.binding.repoId)
-        return unreadable(
-          `the repository at ${forge.binding.repo} is no longer id ${forge.binding.repoId}`,
-        );
-      const name = repo.full_name;
-      if (typeof name !== "string" || !name) return unreadable("no path");
-      // The path must also still be the one startup bound: the git proxy checks the clone URL
-      // against the work item's recorded slug, and work items record the startup path, so a
-      // rename is refused here, with the restart that rebinds it, instead of a URL the proxy
-      // would refuse (#94).
-      if (name !== forge.binding.repo)
-        return unreadable(
-          `the repository is now ${name}: restart with --repo ${name} and a fresh --state-dir ` +
-            `(the recorded work names the old path)`,
-        );
-      const branch = repo.default_branch;
+      const bound = await forgejoBoundRepository(forge, signal);
+      if (!bound.ok) return unreadable(bound.error);
+      const branch = bound.value.default_branch;
       if (typeof branch !== "string" || !branch) return unreadable("no default branch");
       const tip = record(
         await get(forge, `${path}/branches/${encodeURIComponent(branch)}`, signal),

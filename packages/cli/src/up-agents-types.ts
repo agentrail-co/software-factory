@@ -60,7 +60,7 @@ export interface AgentsRuntime {
   harnesses?: (request: AgentStageRequest) => Readonly<Record<string, HarnessFactory>>;
   skills?: SkillFetcher;
   /** Where gates and the change source fetch a repository. Default `https://<host>/<slug>.git`. */
-  cloneUrl?: (repo: string) => string;
+  cloneUrl?: (repo: string, signal?: AbortSignal) => string | Promise<string>;
   gitAuth?: GitAuth;
   resolveRepo?: SchedulerOptions["resolveRepo"];
   /** The verifier sandbox for execution gates. Default: Docker. */

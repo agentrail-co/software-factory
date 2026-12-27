@@ -140,6 +140,49 @@ describe("git branch integration", () => {
     return join(scratch, cache.name);
   };
 
+  // #415: on a forge whose repository identity is a number, the integration's upstream is
+  // resolved through the bound project. A merge is never pushed to a repository that only
+  // happens to sit at the recorded path now.
+  it("integrates through a resolved upstream and refuses an identity that no longer holds", async () => {
+    await cleanPartitions(fixture);
+    const asked: string[] = [];
+    const resolved = await createGitBranchIntegrator({
+      proxy,
+      cloneUrl: async (repo) => {
+        asked.push(repo);
+        return upstream;
+      },
+      gitCredential: credential,
+      cacheDir: scratch,
+    }).integrate(fixture.request, AbortSignal.timeout(30_000));
+    merged(resolved);
+    expect(asked).toEqual([fixture.request.repo]);
+    expect(proxy.opened).toMatchObject([{ upstream, pushRefs: [targetRef] }]);
+    const head = await target();
+
+    const refused = await createGitBranchIntegrator({
+      proxy,
+      cloneUrl: async () => {
+        throw new Error(
+          "the project is now owner/renamed: restart with --repo owner/renamed and a fresh --state-dir",
+        );
+      },
+      gitCredential: credential,
+      cacheDir: scratch,
+    }).integrate(
+      { ...fixture.request, integrationId: "integration-renamed" },
+      AbortSignal.timeout(30_000),
+    );
+    // Fails closed: not retryable, with the restart that rebinds the project, and no session.
+    expect(refused).toMatchObject({
+      ok: false,
+      error: { code: "repo_unresolved", retryable: false },
+    });
+    expect(refused.ok ? "" : refused.error.message).toContain("--repo owner/renamed");
+    expect(proxy.opened).toHaveLength(1);
+    expect(await target()).toBe(head);
+  });
+
   it("merges two pinned commits in order and pushes only the fanout ref", async () => {
     const [first, second] = await cleanPartitions(fixture);
     const change = merged(await integrate());

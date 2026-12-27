@@ -203,6 +203,45 @@ describe("gitChangeSource", () => {
     expect(bytes && new TextDecoder().decode(bytes)).toBe("the file named foo CR\n");
   });
 
+  // #415: on a forge whose repository identity is a number, the clone URL is resolved through the
+  // bound project before anything is read, so a rename or a reassigned path fails the read closed
+  // instead of reading another project's history — including for a change already in the cache.
+  it("resolves the clone URL it reads from, and fails closed when the identity does not", async () => {
+    const f = await forge(repo);
+    const cacheDir = join(dir, "identity-cache");
+    const asked: string[] = [];
+    const resolved = await gitChangeSource({
+      cacheDir,
+      cloneUrl: async (slug) => {
+        asked.push(slug);
+        return repo.dir;
+      },
+    }).read({ git: f.git, hash: f.hash }, new AbortController().signal);
+    if (!resolved.ok) throw new Error(resolved.error.message);
+    expect(asked).toEqual([SLUG]);
+    // What the verifier fetches its checkouts from is the URL the forge resolved.
+    expect(resolved.value.change.repo.url).toBe(repo.dir);
+    const refuse = (where: string) =>
+      gitChangeSource({
+        cacheDir: join(dir, where),
+        cloneUrl: async () => {
+          throw new Error(
+            "the project is now acme/renamed: restart with --repo acme/renamed and a fresh --state-dir",
+          );
+        },
+      });
+    // A read of a change already in the cache still refuses: the URL the checkout would be
+    // fetched from is resolved whether or not anything has to be fetched now.
+    const cached = await refuse("identity-cache").read(
+      { git: f.git, hash: f.hash },
+      new AbortController().signal,
+    );
+    expect(cached).toMatchObject({ ok: false, error: { code: "change_unreadable" } });
+    expect(cached.ok ? "" : cached.error.message).toContain("--repo acme/renamed");
+    // And nothing is fetched into a cold cache.
+    expect(await refuse("identity-cold").stats(f.git)).toBeUndefined();
+  });
+
   it("refuses ids that aren't full commits, and says what failed without the URL", async () => {
     const f = await forge(repo);
     const source = gitChangeSource({ cloneUrl: () => repo.dir, cacheDir: join(dir, "cache") });

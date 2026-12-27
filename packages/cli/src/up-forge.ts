@@ -22,6 +22,7 @@ import {
   FORGEJO_EFFECTOR_SHAPES,
   FORGEJO_TOKEN_ENV,
   type ForgejoForge,
+  forgejoBoundRepository,
   forgejoEffectors,
   forgejoGitAuth,
   forgejoRepoResolver,
@@ -188,6 +189,32 @@ export function gitLabGitAuth(forge: Pick<GitLabForge, "origin" | "token">): Git
   };
 }
 
+/**
+ * The bound project, read by the id the effectors act on, with its path confirmed against the one
+ * startup bound (#94). A project keeps its id across a rename and leaves its old path free for
+ * another project, so every path that reaches git is checked here rather than trusted from a
+ * recorded slug (#415).
+ */
+async function boundProject(
+  forge: GitLabForge,
+  signal: AbortSignal,
+): Promise<{ ok: true; value: Record<string, unknown> } | { ok: false; error: string }> {
+  const project = record(await get(forge, `projects/${forge.binding.repoId}`, signal), "a project");
+  const path = project.path_with_namespace;
+  if (typeof path !== "string" || !path) return { ok: false, error: "no path" };
+  // The git proxy checks the clone URL against the work item's slug, and work items record the
+  // startup path, so a rename is refused here, with the restart that rebinds it, instead of
+  // handing the proxy a URL it would refuse (#94).
+  if (path !== forge.binding.repo)
+    return {
+      ok: false,
+      error:
+        `the project is now ${path}: restart with --repo ${path} and a fresh --state-dir ` +
+        `(the recorded work names the old path)`,
+    };
+  return { ok: true, value: project };
+}
+
 /** The scheduler's repository lookup: the project's default branch and its tip. */
 export function gitLabRepoResolver(forge: GitLabForge) {
   return async (
@@ -205,23 +232,9 @@ export function gitLabRepoResolver(forge: GitLabForge) {
     if (slug !== forge.binding.repo)
       return unreadable(`only ${forge.binding.repo} is configured for GitLab`);
     try {
-      // The project is read by its id (the same identity the effectors act on), so a different
-      // project sitting at the configured path is never adopted. Its path must still be the
-      // one startup bound: the git proxy checks the clone URL against the work item's slug,
-      // and work items record the startup path, so a rename is refused here, with the restart
-      // that rebinds it, instead of handing the proxy a URL it would refuse (#94).
-      const project = record(
-        await get(forge, `projects/${forge.binding.repoId}`, signal),
-        "a project",
-      );
-      const path = project.path_with_namespace;
-      if (typeof path !== "string" || !path) return unreadable("no path");
-      if (path !== forge.binding.repo)
-        return unreadable(
-          `the project is now ${path}: restart with --repo ${path} and a fresh --state-dir ` +
-            `(the recorded work names the old path)`,
-        );
-      const branch = project.default_branch;
+      const bound = await boundProject(forge, signal);
+      if (!bound.ok) return unreadable(bound.error);
+      const branch = bound.value.default_branch;
       if (typeof branch !== "string" || !branch) return unreadable("no default branch");
       const tip = record(
         await get(
@@ -375,3 +388,31 @@ export const forgeGitAuth = (forge: Forge): GitAuth =>
 
 export const forgeRepoResolver = (forge: Forge) =>
   forge.kind === "gitlab" ? gitLabRepoResolver(forge) : forgejoRepoResolver(forge);
+
+/** How long a repository-identity lookup may take when its caller passes no deadline. */
+const IDENTITY_LOOKUP_MS = 30_000;
+
+/**
+ * Where a forge repository is fetched from and pushed to, confirmed against the numeric identity
+ * dispatch and the effectors use (#415). On GitLab and Forgejo a repository's identity is its id,
+ * not its path: a rename leaves the old path free for another project, so a slug recorded in a
+ * work item is not enough to clone from. Every change read and every fan-out integration resolves
+ * its URL here, and anything but the bound project — another slug, a renamed project, a path that
+ * now answers to a different id — refuses with the restart that rebinds it, rather than reading
+ * from or pushing to the wrong repository.
+ */
+export function forgeCloneUrl(
+  forge: Forge,
+): (repo: string, signal?: AbortSignal) => Promise<string> {
+  const name = forge.kind === "gitlab" ? "GitLab" : "Forgejo";
+  return async (repo, signal) => {
+    if (repo !== forge.binding.repo)
+      throw new Error(`${repo}: only ${forge.binding.repo} is configured for ${name}`);
+    const deadline = AbortSignal.timeout(IDENTITY_LOOKUP_MS);
+    const bound = await (forge.kind === "gitlab"
+      ? boundProject(forge, signal ? AbortSignal.any([signal, deadline]) : deadline)
+      : forgejoBoundRepository(forge, signal ? AbortSignal.any([signal, deadline]) : deadline));
+    if (!bound.ok) throw new Error(`${repo}: ${bound.error}`);
+    return `${forge.origin}/${forge.binding.repo}.git`;
+  };
+}

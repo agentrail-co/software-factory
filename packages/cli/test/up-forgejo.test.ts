@@ -6,6 +6,7 @@ import {
   connectForge,
   FORGE_TOKEN_ENV,
   type ForgeFetch,
+  forgeCloneUrl,
   forgeEffectorShapes,
   forgeEffectors,
   forgeGitAuth,
@@ -261,6 +262,29 @@ describe("Forgejo effectors, git and repository", () => {
       authorization: `Basic ${btoa(`factory-bot:${TOKEN}`)}`,
     });
     expect(await auth(new URL("https://github.com/acme/widget.git"), signal)).toBeUndefined();
+  });
+
+  // #415: a Forgejo repository keeps its id across a rename, so the path a change read or a
+  // fan-out integration is about to use is confirmed against the bound id every time.
+  it("resolves a clone URL only for the repository it bound, by id", async () => {
+    const routes: Record<string, unknown> = { ...recorded };
+    const { forge } = connect(routes);
+    const cloneUrl = forgeCloneUrl(await forge);
+    const signal = AbortSignal.timeout(5_000);
+    expect(await cloneUrl("acme/widget", signal)).toBe(`${ORIGIN}/acme/widget.git`);
+    await expect(cloneUrl("acme/other", signal)).rejects.toThrow(
+      "only acme/widget is configured for Forgejo",
+    );
+    // The configured path now answers to a different repository: refused, not adopted.
+    routes["repos/acme/widget"] = { id: 91, full_name: "acme/widget", default_branch: "main" };
+    await expect(cloneUrl("acme/widget", signal)).rejects.toThrow("no longer id 17");
+    // A rename leaves the bound id in place under another path.
+    routes["repos/acme/widget"] = { id: 17, full_name: "acme/renamed", default_branch: "main" };
+    await expect(cloneUrl("acme/widget", signal)).rejects.toThrow("--repo acme/renamed");
+    expect(await forgeRepoResolver(await forge)("acme/widget", signal)).toMatchObject({
+      ok: false,
+      error: { code: "repo_unreadable" },
+    });
   });
 
   it("resolves the configured repository's default branch and tip, and nothing else", async () => {

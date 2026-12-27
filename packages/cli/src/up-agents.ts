@@ -104,7 +104,7 @@ import { addDomainEffectors } from "./up-domains.ts";
 import { laneExecutor } from "./up-executor.ts";
 import { factoryMcpGitAccess } from "./up-factory-mcp.ts";
 import { coordinatorFilteredDomain } from "./up-filtered.ts";
-import { forgeEffectors, forgeGitAuth, forgeRepoResolver } from "./up-forge.ts";
+import { forgeCloneUrl, forgeEffectors, forgeGitAuth, forgeRepoResolver } from "./up-forge.ts";
 import { FACTORY_NET_MISSING, findFactoryNet, superviseGitProxy } from "./up-git-proxy.ts";
 import { repoResolver, resolverInputs } from "./up-github.ts";
 import { embeddedJudge, embeddedJudgeCatalog, judgeSpend } from "./up-judge.ts";
@@ -246,9 +246,12 @@ export async function prepareAgents(input: AgentsInput): Promise<AgentsStarted> 
       throw error;
     }
   }
+  // A forge resolves its clone URL through the project id it bound at startup, so a rename or a
+  // path reassigned to another project refuses instead of reading the wrong repository (#415).
+  // GitHub's path is a slug: the installation is scoped to the repositories it names.
   const cloneUrl = local
     ? () => local.bare
-    : (rt.cloneUrl ?? ((slug: string) => `${web}/${slug}.git`));
+    : (rt.cloneUrl ?? (forge ? forgeCloneUrl(forge) : (slug: string) => `${web}/${slug}.git`));
   const changes = gitChangeSource({
     cloneUrl,
     ...(gitAuth && { gitAuth }),

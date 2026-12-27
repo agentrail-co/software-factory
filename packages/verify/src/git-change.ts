@@ -41,8 +41,13 @@ export type GitChangeSourceOptions = {
   /**
    * Where a repository is fetched from: an HTTPS clone URL or a local path. It is also the
    * `Change.repo.url` the verifier fetches its checkouts from.
+   *
+   * It may resolve, so that a forge whose repository identity is a number rather than a path can
+   * confirm the bound repository still answers to this slug before anything is fetched. It refuses
+   * (rejects) when a rename or a reassigned path means it does not, and the read fails closed
+   * (#415).
    */
-  cloneUrl(repo: string): string;
+  cloneUrl(repo: string, signal?: AbortSignal): string | Promise<string>;
   /** Authorization for HTTPS fetches. Never put on a command line or in an error. */
   gitAuth?: GitAuth;
   /** A private directory for the object cache. Default: a temporary directory. */
@@ -192,8 +197,17 @@ export function gitChangeSource(options: GitChangeSourceOptions): ChangeSource {
     }
   }
 
-  /** The cache repository for `repo`, holding `shas` (fetched when missing). */
-  async function objects(repo: string, shas: string[], signal?: AbortSignal): Promise<string> {
+  /**
+   * The cache repository for `repo`, holding `shas` (fetched when missing). `url` is the clone URL
+   * a caller has already resolved for this read; without one it is resolved here, which is also
+   * where a forge confirms the repository's identity (#415).
+   */
+  async function objects(
+    repo: string,
+    shas: string[],
+    signal?: AbortSignal,
+    url?: string,
+  ): Promise<string> {
     const dir = await home();
     const gitDir = join(dir, `${repo.toLowerCase().replace("/", "__")}.git`);
     const previous = chains.get(gitDir) ?? Promise.resolve();
@@ -209,7 +223,7 @@ export function gitChangeSource(options: GitChangeSourceOptions): ChangeSource {
           ["init", "--bare", "--quiet", "--template=", `--object-format=${format}`, gitDir],
           signal,
         );
-        const from = await origin(options.cloneUrl(repo));
+        const from = await origin(url ?? (await options.cloneUrl(repo, signal)));
         const credential =
           typeof from === "string" || !signal ? undefined : await options.gitAuth?.(from, signal);
         if (credential && !/^[ -~]+$/.test(credential.authorization))
@@ -301,8 +315,13 @@ export function gitChangeSource(options: GitChangeSourceOptions): ChangeSource {
       if (invalid) return failure("invalid_change", invalid);
       let list: ChangeFile[];
       let gitDir: string;
+      let url: string;
       try {
-        gitDir = await objects(g.repo, [g.baseSha, g.headSha], signal);
+        // The URL the verifier will fetch its checkouts from is resolved here, not after the
+        // objects are read: a cached change never reaches the forge, so this is the only place
+        // a renamed or reassigned repository is caught before the checkout (#415).
+        url = await options.cloneUrl(g.repo, signal);
+        gitDir = await objects(g.repo, [g.baseSha, g.headSha], signal, url);
         list = await diff(gitDir, g, signal);
       } catch (error) {
         signal.throwIfAborted();
@@ -316,7 +335,7 @@ export function gitChangeSource(options: GitChangeSourceOptions): ChangeSource {
       const work = request.workItem;
       const change: Change = {
         artifactHash: request.hash,
-        repo: { slug: g.repo, url: options.cloneUrl(g.repo) },
+        repo: { slug: g.repo, url },
         base: { ref: branchOf(g.baseRef), sha: g.baseSha },
         head: { ref: branchOf(g.ref), sha: g.headSha },
         files: list,
