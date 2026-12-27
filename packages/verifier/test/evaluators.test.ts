@@ -225,6 +225,9 @@ describe("command gate", () => {
       "Bearer token is refreshed",
       "basic internationalization",
       "basic closeTo works",
+      "basic test",
+      "https://example.com?case:one",
+      "https://example.com?case:two",
       "basic src/auth/token2.test.ts",
       "basic add-2-numbers-and-check",
       "basic ====================",
@@ -244,6 +247,7 @@ describe("command gate", () => {
       "Bearer 0b9f6a52-1c1e-4b7a-9f0e-2d6c8e1a7b34": "[redacted]",
       "Basic dXNlcjpwYXNzd29yZA==": "[redacted]",
       "Basic dXNlcjpwYXNz": "[redacted]",
+      "Basic dTpw": "[redacted]",
     };
     for (const [stdout, detail] of Object.entries(redacted))
       expect((await run({ stdout })).detail).toBe(detail);
@@ -261,6 +265,20 @@ describe("command gate", () => {
     };
     for (const [stdout, detail] of Object.entries(outputs))
       expect((await run({ stdout })).detail).toBe(detail);
+  });
+
+  it("redacts a URL's password that has an @ in it", async () => {
+    const { detail } = await run({
+      stdout: "clone https://user:p@ss@example.com/a@b then https://example.com/@scope/pkg",
+    });
+    expect(detail).toBe("clone https://***@example.com/a@b then https://example.com/@scope/pkg");
+  });
+
+  it("drops only the last word of a full stream that is one line", async () => {
+    const full = (start: string, end: string) => start.padEnd(64 * 1024 - end.length, "z ") + end;
+    const { detail } = await run({ stdout: full("", " FAIL adds ghp_testtoken0") });
+    expect(detail).toMatch(/ FAIL adds$/);
+    expect(await run({ stdout: "z".repeat(64 * 1024) })).not.toHaveProperty("detail");
   });
 
   it("redacts credentials in both streams", async () => {

@@ -61,14 +61,15 @@ function isUserPassword(value: string): boolean {
  * Not `http://localhost:3000`. A password's first digits look like a port, so those stay.
  */
 const CUT_URL =
-  /(?<=[a-z][a-z0-9+.-]*):\/\/[^/\s@:"`<>[\]{}\\]+:(?!\d{1,5}(?:[?#]|\W*$))[^/\s@"`<>\\]+$/i;
+  /(?<=[a-z][a-z0-9+.-]*):\/\/[^/?#\s@:"`<>[\]{}\\]+:(?!\d{1,5}(?:[?#]|\W*$))[^/\s@"`<>\\]+$/i;
 
 /** A stream without colors or credentials. Redacts before anything else cuts the text. */
 function cleanOutput(stream: string): string {
   let text = stripVTControlCharacters(stream);
-  // A full stream may end in half a credential, which no pattern matches. Drop its last line.
+  // A full stream may end in half a credential, which no pattern matches. Drop its last line, or
+  // its last word when it is all one line.
   if (Buffer.byteLength(stream) >= STREAM_LIMIT - 8)
-    text = text.slice(0, text.lastIndexOf("\n") + 1);
+    text = text.slice(0, text.lastIndexOf("\n") + 1 || text.search(/\s\S*$/) + 1);
   // Private keys and GitHub's newer tokens, which the shared patterns don't have.
   text = text
     .replace(
@@ -76,7 +77,9 @@ function cleanOutput(stream: string): string {
       "[redacted]",
     )
     .replace(/\bgithub_pat_\w+/g, "[redacted]")
-    .replace(/\bBasic\s+([a-z\d+/]{6,}={0,2})(?![\w+/=-])/gi, (match, value) =>
+    // Up to the last `@`, for a password with one in it. The shared pattern stops at the first.
+    .replace(/(?<=[a-z][a-z0-9+.-]*):\/\/[^/?#\s]+@/gi, "://***@")
+    .replace(/\bBasic\s+([a-z\d+/]{4,}={0,2})(?![\w+/=-])/gi, (match, value) =>
       isUserPassword(value) ? "[redacted]" : match,
     );
   return redactCredentials(text, AUTHORIZATION).trim().replace(CUT_URL, "://***");
