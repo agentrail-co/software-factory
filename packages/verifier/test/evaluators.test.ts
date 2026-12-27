@@ -122,6 +122,8 @@ describe("command gate", () => {
       "FAIL test/export.test.ts > adds totals",
       "FAIL test/export.test.ts > rounds totals\nAssertionError: expected 10 to be 9",
       "FAIL test/export.test.ts > rounds totals\nAssertionError: expected 11 to be 9",
+      "AssertionError: expected 1000000 to be 9",
+      "AssertionError: expected 2000000 to be 9",
       "",
     ];
     const prints = await Promise.all([
@@ -222,6 +224,7 @@ describe("command gate", () => {
       "FAIL basic subtraction works",
       "Bearer token is refreshed",
       "basic internationalization",
+      "basic closeTo works",
       "basic src/auth/token2.test.ts",
       "basic add-2-numbers-and-check",
       "basic ====================",
@@ -240,8 +243,23 @@ describe("command gate", () => {
       [`sent Bearer ${random} to the API`]: "sent [redacted] to the API",
       "Bearer 0b9f6a52-1c1e-4b7a-9f0e-2d6c8e1a7b34": "[redacted]",
       "Basic dXNlcjpwYXNzd29yZA==": "[redacted]",
+      "Basic dXNlcjpwYXNz": "[redacted]",
     };
     for (const [stdout, detail] of Object.entries(redacted))
+      expect((await run({ stdout })).detail).toBe(detail);
+  });
+
+  it("redacts a URL's password that the end of the output cuts off", async () => {
+    const outputs = {
+      "clone https://user:secretpa": "clone https://***",
+      "clone https://user:12ab": "clone https://***",
+      "listening on http://localhost:3000": "listening on http://localhost:3000",
+      "is it on http://localhost:3000?": "is it on http://localhost:3000?",
+      "listening on http://[::1]:3000": "listening on http://[::1]:3000",
+      '{"url":"http://localhost:3000","ok":false}': '{"url":"http://localhost:3000","ok":false}',
+      "see https://example.com/a:b": "see https://example.com/a:b",
+    };
+    for (const [stdout, detail] of Object.entries(outputs))
       expect((await run({ stdout })).detail).toBe(detail);
   });
 

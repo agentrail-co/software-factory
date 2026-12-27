@@ -41,6 +41,28 @@ const EXCERPT_CHARS = 3_500;
 const AUTHORIZATION =
   /(?<=\bauthorization[\\"']*\s*[:=]\s*[\\"']*)(?:Bearer|Basic)\s+[\w.~+/=-]+|\b(?:Bearer|Basic)\s+(?=[\w.~+/=-]*(?:\d[a-z]|\d{4}|[a-z\d]={1,2}(?![\w.~+/=-])))[\w.~+/=-]{16,}/gi;
 
+/**
+ * Whether a bare "Basic" value is padded base64 of `user:password`. Nearly every word decodes to
+ * noise. The padding rules out most of the rest, such as "closeTo".
+ */
+function isUserPassword(value: string): boolean {
+  const bytes = Buffer.from(value, "base64");
+  const text = bytes.toString();
+  return (
+    bytes.toString("base64") === value &&
+    text.includes(":") &&
+    !/\p{C}/u.test(text) &&
+    Buffer.from(text).equals(bytes)
+  );
+}
+
+/**
+ * A URL that ends the text inside its password, so its `@` is missing: `https://user:secr`.
+ * Not `http://localhost:3000`. A password's first digits look like a port, so those stay.
+ */
+const CUT_URL =
+  /(?<=[a-z][a-z0-9+.-]*):\/\/[^/\s@:"`<>[\]{}\\]+:(?!\d{1,5}(?:[?#]|\W*$))[^/\s@"`<>\\]+$/i;
+
 /** A stream without colors or credentials. Redacts before anything else cuts the text. */
 function cleanOutput(stream: string): string {
   let text = stripVTControlCharacters(stream);
@@ -53,8 +75,11 @@ function cleanOutput(stream: string): string {
       /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
       "[redacted]",
     )
-    .replace(/\bgithub_pat_\w+/g, "[redacted]");
-  return redactCredentials(text, AUTHORIZATION).trim();
+    .replace(/\bgithub_pat_\w+/g, "[redacted]")
+    .replace(/\bBasic\s+([a-z\d+/]{6,}={0,2})(?![\w+/=-])/gi, (match, value) =>
+      isUserPassword(value) ? "[redacted]" : match,
+    );
+  return redactCredentials(text, AUTHORIZATION).trim().replace(CUT_URL, "://***");
 }
 
 /** The end of a stream, where a log usually says what went wrong, from the start of a line. */
@@ -72,7 +97,7 @@ function normalizeLine(line: string): string {
       .replace(/(?:\/private)?\/var\/folders\/[^\s/]+\/[^\s/]+\/T\/[^\s/:()'"]+/g, "<tmp>")
       .replace(/\b[A-Z]:\\[^\s:]*?\\Temp\\[^\s\\:()'"]+/gi, "<tmp>")
       .replace(/\b(?:0x[0-9a-f]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b/gi, "<id>")
-      .replace(/\b(?=[a-f]*\d)[0-9a-f]{7,}\b/gi, "<id>")
+      .replace(/\b(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,}\b/gi, "<id>")
       .replace(/\b(?:\d{4}-\d\d-\d\d[T ])?\d\d:\d\d:\d\d(?:[.,]\d+)?Z?/g, "<time>")
       .replace(/\b\d+(?:\.\d+)?\s?(?:ns|[uµμ]s|ms|s|secs?|seconds?|m|mins?|minutes?)\b/gi, "<time>")
       // `a.ts:4:7`, `a.ts(4,7)`, `line 4`, ESLint's `4:7  error` and a code frame's `4 | code`.
