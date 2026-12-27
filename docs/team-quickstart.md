@@ -9,7 +9,7 @@ Set up one repository for 3–15 engineers. Plan on 45–60 minutes *(est.)*, pl
 
 ## Current team-mode limits (as of 0.3.0)
 
-**There is no automatic failover if the coordinator machine goes down.** Experimental manual handoff (`factory coordinator promote`) and recovery (`factory coordinator promote --recover --confirm <checks>`) require explicit operator confirmation. Replicas can still show their last copy. [Backup runbook](runbooks/backups.md)
+**There is no automatic failover if the coordinator machine goes down.** Experimental manual handoff (`factory coordinator promote`) and recovery (`factory coordinator promote --recover --confirm <checks>`) require an appointed standby and matching operator inventory configured before an outage — an ordinary replica alone cannot be promoted. Replicas can still show their last copy. [Backup runbook](runbooks/backups.md)
 
 - A process restart on the same machine with the same store is supported. A PR or comment can still duplicate if the provider completes the original call more than two minutes after the factory lost track of it. Notifications can arrive more than once. [Restart runbook](runbooks/coordinator-restart.md)
 - A full replica contains restricted data. Keep it on an admin's or maintainer's own machine. Other roles browse the coordinator while online.

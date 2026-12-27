@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { bumpVersions, checkVersions, SEMVER_RE } from "./version-sync.ts";
+import { bumpVersions, checkVersions, REPO_ROOT, SEMVER_RE } from "./version-sync.ts";
 
 const { values, positionals } = parseArgs({
   args: process.argv.slice(2),
@@ -21,6 +23,8 @@ if (!rawVersion || !SEMVER_RE.test(rawVersion)) {
 
 const dryRun = Boolean(values["dry-run"]);
 const allowDowngrade = Boolean(values["allow-downgrade"]);
+// Verify CHANGELOG.md is readable before modifying any files (the new heading is added after bump).
+readFileSync(join(REPO_ROOT, "CHANGELOG.md"), "utf8");
 const changes = bumpVersions(rawVersion, { dryRun, allowDowngrade });
 
 if (changes.length === 0) {

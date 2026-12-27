@@ -184,11 +184,12 @@ export function compareSemver(a: string, b: string): number {
   }
   const parsedA = splitVersion(a);
   const parsedB = splitVersion(b);
-  const aNums = parsedA.core.split(".").map(Number);
-  const bNums = parsedB.core.split(".").map(Number);
+  const aNums = parsedA.core.split(".").map((n) => BigInt(n));
+  const bNums = parsedB.core.split(".").map((n) => BigInt(n));
   for (let i = 0; i < 3; i++) {
-    const diff = (aNums[i] ?? 0) - (bNums[i] ?? 0);
-    if (diff !== 0) return diff > 0 ? 1 : -1;
+    const av = aNums[i] ?? 0n;
+    const bv = bNums[i] ?? 0n;
+    if (av !== bv) return av > bv ? 1 : -1;
   }
   if (parsedA.prerelease === undefined && parsedB.prerelease === undefined) return 0;
   if (parsedA.prerelease === undefined) return 1;
@@ -204,7 +205,7 @@ export function compareSemver(a: string, b: string): number {
     if (ap === bp) continue;
     const aIsNum = /^\d+$/.test(ap);
     const bIsNum = /^\d+$/.test(bp);
-    if (aIsNum && bIsNum) return Number(ap) > Number(bp) ? 1 : -1;
+    if (aIsNum && bIsNum) return BigInt(ap) > BigInt(bp) ? 1 : -1;
     if (aIsNum) return -1;
     if (bIsNum) return 1;
     return ap > bp ? 1 : -1;

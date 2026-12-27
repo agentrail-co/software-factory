@@ -66,6 +66,7 @@ describe("release version sync", () => {
     expect(compareSemver("0.5.1-rc.1", "0.5.1-rc.2")).toBe(-1);
     expect(compareSemver("0.6.0-rc-a", "0.6.0-rc-b")).toBe(-1);
     expect(compareSemver("0.6.0-rc-b", "0.6.0-rc-a")).toBe(1);
+    expect(compareSemver("1.0.0-9007199254740993", "1.0.0-9007199254740992")).toBe(1);
     expect(compareSemver("0.5.0", "0.5.0")).toBe(0);
   });
 
