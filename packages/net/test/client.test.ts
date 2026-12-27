@@ -428,6 +428,41 @@ describe("git sessions over the Unix socket", () => {
     await client.close(remote.id);
   });
 
+  // #416: an omitted username and an explicit "x-access-token" are the same effective forge user,
+  // so a refresh that only switches between those spellings must still send the PUT.
+  it("refreshes across the default username's two spellings", async () => {
+    const expiresAt = Date.now() + 60_000;
+    const session = { ...remote, expiresAt };
+    const updated = Promise.withResolvers<void>();
+    handler = (req, body, res) => {
+      if (req.method === "POST") return reply(201, JSON.stringify(session))(req, body, res);
+      if (req.method === "PUT") updated.resolve();
+      res.writeHead(204).end();
+    };
+    let calls = 0;
+    const client = createGitProxyClient({ socketPath });
+    const opened = await client.open({
+      ...scope,
+      expiresAt,
+      credential: async () => ({
+        ok: true as const,
+        value: {
+          token: `test-token-${++calls}`,
+          expiresAt: calls === 1 ? Date.now() + 400 : expiresAt,
+          // Opens with no username (effective x-access-token); refreshes under the explicit one.
+          ...(calls === 1 ? {} : { username: "x-access-token" }),
+        },
+      }),
+    });
+    expect(opened.ok).toBe(true);
+    await updated.promise;
+    expect(JSON.parse(seen[1]?.body ?? "")).toMatchObject({
+      token: "test-token-2",
+      username: "x-access-token",
+    });
+    await client.close(session.id);
+  });
+
   it("aborts a pending refresh before revoking, even if the provider finishes later", async () => {
     const started = Promise.withResolvers<AbortSignal>();
     const token = Promise.withResolvers<{

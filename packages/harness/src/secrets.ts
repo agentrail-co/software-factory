@@ -120,13 +120,14 @@ export const DEFAULT_GIT_USERNAME = "x-access-token";
  */
 export function basicAuthSecrets(token: string, username = DEFAULT_GIT_USERNAME): string[] {
   const pair = `${username}:${token}`;
-  try {
-    const encoded = btoa(pair);
-    return [pair, encoded, `Basic ${encoded}`];
-  } catch {
-    // btoa refuses a code point above U+00FF: nothing was encoded, so nothing extra can leak.
-    return [pair];
-  }
+  // base64 the UTF-8 bytes, matching what the proxy actually sends (`base64.StdEncoding` over the
+  // Go string's UTF-8 bytes in go/factory-net/internal/gitproxy/http.go). btoa encodes Latin-1 and
+  // throws above U+00FF, so a non-ASCII token had to be fed its bytes to leak the same encoding.
+  const bytes = new TextEncoder().encode(pair);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  const encoded = btoa(binary);
+  return [pair, encoded, `Basic ${encoded}`];
 }
 
 /**

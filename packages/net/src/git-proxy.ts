@@ -42,6 +42,14 @@ function validUsername(username: string | undefined): boolean {
   return username === undefined || (username.length <= 256 && /^[ -9;-~]+$/.test(username));
 }
 
+// The forge username a credential authenticates as, with the proxy's default applied. factory-net
+// spells the same default (`defaultGitUsername` / `credentialUser` in
+// go/factory-net/internal/gitproxy/session.go), so an omitted username and an explicit
+// "x-access-token" are one user: a refresh that only switches between them must not be refused.
+function effectiveUsername(username: string | undefined): string {
+  return username === undefined || username === "" ? "x-access-token" : username;
+}
+
 function isExpiry(v: unknown): v is { expiresAt: number } {
   return (
     typeof v === "object" &&
@@ -177,7 +185,10 @@ export function createGitProxyClient(
         if (signal.aborted) return;
         // A provider that renames the session's forge user is refused by the proxy: keep the
         // credential the session authenticates with and retry rather than break it (#416).
-        if (result.ok && (result.value.username ?? "") === (watch.username ?? "")) {
+        if (
+          result.ok &&
+          effectiveUsername(result.value.username) === effectiveUsername(watch.username)
+        ) {
           const sent = await call(
             "PUT",
             `${sessionPath(id)}/credential`,

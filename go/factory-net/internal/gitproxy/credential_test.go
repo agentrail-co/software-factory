@@ -136,3 +136,28 @@ func TestInvalidCredentialUsername(t *testing.T) {
 		}
 	}
 }
+
+// An omitted username and an explicit "x-access-token" name the same effective forge user, so a
+// reopen or a refresh that only switches between those two spellings must be accepted rather than
+// refused as a renamed session (#416).
+func TestDefaultUsernameRepresentation(t *testing.T) {
+	for _, tc := range []struct{ open, again string }{{"", defaultGitUsername}, {defaultGitUsername, ""}} {
+		p := proxy(t, 0)
+		r := request("http://127.0.0.1")
+		r.Credential.Username = tc.open
+		s := open(t, p, r)
+
+		// Reopen the same attempt under the other spelling: same effective user, not a conflict.
+		reopen := r
+		reopen.Credential.Username = tc.again
+		if again, err := p.Open(reopen); err != nil || again.ID != s.ID {
+			t.Fatalf("reopen %q->%q: %v", tc.open, tc.again, err)
+		}
+
+		// Refresh under the other spelling renews the token instead of being refused.
+		renewed := Credential{Token: "test-token-renewed", ExpiresAt: time.Now().Add(time.Hour).UnixMilli(), Username: tc.again}
+		if err := p.Update(s.ID, renewed); err != nil {
+			t.Fatalf("refresh %q->%q: %v", tc.open, tc.again, err)
+		}
+	}
+}

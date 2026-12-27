@@ -84,7 +84,7 @@ type session struct {
 	attempt       attempt
 	repo          string
 	upstream      string
-	user          string // the forge username the session authenticates with, fixed at open (#416)
+	user          string // the effective forge username (credentialUser) the session authenticates with, fixed at open (#416)
 	refs          []string
 	reach         string
 	secret        string
@@ -237,7 +237,7 @@ func (p *Proxy) Open(r Request) (Remote, error) {
 	}
 	if existing != nil {
 		if (id != "" && id != existing.remote.ID) || existing.attempt != key || existing.repo != r.Repo ||
-			existing.upstream != r.Upstream || existing.user != r.Credential.Username || existing.reach != r.Reach || !slices.Equal(existing.refs, refs) ||
+			existing.upstream != r.Upstream || existing.user != credentialUser(r.Credential) || existing.reach != r.Reach || !slices.Equal(existing.refs, refs) ||
 			existing.initialExpiry != r.ExpiresAt || existing.maxExpiresAt != r.MaxExpiresAt {
 			return Remote{}, ErrConflict
 		}
@@ -264,7 +264,7 @@ func (p *Proxy) Open(r Request) (Remote, error) {
 	secret := randomKey(32)
 	ctx, cancel := context.WithCancel(p.ctx)
 	remote := Remote{id, "http://" + addr + "/" + id + "/" + secret, r.ExpiresAt}
-	s := &session{ctx: ctx, cancel: cancel, attempt: key, repo: r.Repo, upstream: r.Upstream, user: r.Credential.Username, refs: refs, reach: r.Reach, secret: secret, remote: remote, credential: r.Credential,
+	s := &session{ctx: ctx, cancel: cancel, attempt: key, repo: r.Repo, upstream: r.Upstream, user: credentialUser(r.Credential), refs: refs, reach: r.Reach, secret: secret, remote: remote, credential: r.Credential,
 		initialExpiry: r.ExpiresAt, maxExpiresAt: r.MaxExpiresAt, deadline: now.Add(time.UnixMilli(r.ExpiresAt).Sub(now))}
 	p.sessions[id], p.attempts[key] = s, s
 	s.timer = time.AfterFunc(time.Until(s.deadline), func() {
@@ -362,7 +362,7 @@ func (p *Proxy) Update(id string, c Credential) error {
 	}
 	// The forge a session authenticates to cannot change under it: a refresh that names a
 	// different username would also leave the previous encoding unredacted (#416).
-	if c.Username != s.user {
+	if credentialUser(c) != s.user {
 		return ErrInvalid
 	}
 	s.credential = c

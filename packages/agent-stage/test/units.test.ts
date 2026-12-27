@@ -726,6 +726,20 @@ describe("secrets", () => {
     ]);
   });
 
+  // #416: the proxy base64s the credential's UTF-8 bytes. A token with characters above U+00FF
+  // (which btoa cannot encode) must still yield the encoded forms a forge could reflect.
+  it("redacts the Basic credential for a non-ASCII token, encoded as UTF-8 bytes", () => {
+    for (const token of ["test-token-é", "test-token-€"]) {
+      const guard = createSecretGuard();
+      const forms = basicAuthSecrets(token);
+      for (const form of forms) guard.addCredential(form);
+      const encoded = Buffer.from(`x-access-token:${token}`, "utf8").toString("base64");
+      expect(forms).toContain(encoded);
+      expect(guard.redact(`authorization: Basic ${encoded}`)).toBe("authorization: [redacted]");
+      expect(guard.leaks(encoded)).toBe(true);
+    }
+  });
+
   it("redacts the session URL and its secret parts, everywhere in a value", () => {
     const guard = createSecretGuard();
     const url = "http://127.0.0.1:7400/s/0123456789abcdef0123456789abcdef/repo.git";
