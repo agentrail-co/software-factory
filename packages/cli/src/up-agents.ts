@@ -104,7 +104,7 @@ import { addDomainEffectors } from "./up-domains.ts";
 import { laneExecutor } from "./up-executor.ts";
 import { factoryMcpGitAccess } from "./up-factory-mcp.ts";
 import { coordinatorFilteredDomain } from "./up-filtered.ts";
-import { forgeEffectors, forgeGitAuth, forgeRepoResolver } from "./up-forge.ts";
+import { forgeEffectors, forgeGitAuth, forgeGitUsername, forgeRepoResolver } from "./up-forge.ts";
 import { FACTORY_NET_MISSING, findFactoryNet, superviseGitProxy } from "./up-git-proxy.ts";
 import { repoResolver, resolverInputs } from "./up-github.ts";
 import { embeddedJudge, embeddedJudgeCatalog, judgeSpend } from "./up-judge.ts";
@@ -622,8 +622,17 @@ export async function prepareAgents(input: AgentsInput): Promise<AgentsStarted> 
     local?.credential ??
     rt.gitCredential ??
     (async (_repo, signal) => {
-      // A GitLab or Forgejo token carries no expiry here: re-read it periodically.
-      if (forge) return { ok: true, value: { token: forge.token, expiresAt: now() + 30 * 60_000 } };
+      // A GitLab or Forgejo token carries no expiry here: re-read it periodically. It goes to
+      // the proxy under the username its own forge authenticates tokens with (#416).
+      if (forge)
+        return {
+          ok: true,
+          value: {
+            token: forge.token,
+            expiresAt: now() + 30 * 60_000,
+            username: forgeGitUsername(forge),
+          },
+        };
       const provider = connection?.tokenProvider;
       if (provider?.getTokenWithExpiry) {
         const result = await provider.getTokenWithExpiry(signal);

@@ -24,7 +24,7 @@ const token = "test-token-factory-local"
 func request(upstream string) Request {
 	end := time.Now().Add(time.Hour).UnixMilli()
 	return Request{RunID: "run-1", Stage: Stage{ID: "implement", Attempt: 1}, Repo: "owner/project", Upstream: upstream + "/owner/project.git",
-		PushRefs: []string{branch}, Credential: Credential{token, end}, ExpiresAt: end, Reach: "loopback"}
+		PushRefs: []string{branch}, Credential: Credential{Token: token, ExpiresAt: end}, ExpiresAt: end, Reach: "loopback"}
 }
 func proxy(t *testing.T, cap int64) *Proxy {
 	t.Helper()

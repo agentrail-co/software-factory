@@ -92,6 +92,42 @@ if (!hasGo)
           authorization ===
             `Basic ${Buffer.from("x-access-token:test-token-binary").toString("base64")}`,
         ).toBe(true);
+        // #416: a forge that authenticates tokens under its own username gets it end to end,
+        // and the session cannot be reopened under a different one.
+        const gitlab = {
+          ...req,
+          id: "gs:run-binary:integrate.1",
+          stage: { id: "integrate", attempt: 1 },
+          credential: async () => ({
+            ok: true as const,
+            value: {
+              token: "test-token-gitlab",
+              expiresAt: maxExpiresAt,
+              username: "oauth2",
+            },
+          }),
+        };
+        const gitlabSession = await client.open(gitlab);
+        if (!gitlabSession.ok) throw new Error(gitlabSession.error.message);
+        const advertised = await fetch(
+          `${gitlabSession.value.remoteUrl}/info/refs?service=git-upload-pack`,
+        );
+        expect(advertised.status).toBe(200);
+        await advertised.text();
+        expect(authorization).toBe(
+          `Basic ${Buffer.from("oauth2:test-token-gitlab").toString("base64")}`,
+        );
+        expect(
+          await client.open({
+            ...gitlab,
+            credential: async () => ({
+              ok: true as const,
+              value: { token: "test-token-gitlab", expiresAt: maxExpiresAt },
+            }),
+          }),
+        ).toMatchObject({ ok: false, error: { code: "conflict", status: 409 } });
+        await client.close(gitlabSession.value.id);
+
         expect(await client.pushes(id)).toEqual({ ok: true, value: [] });
         const renewedExpiry = expiresAt + 30_000;
         expect(await client.extend(id, renewedExpiry)).toEqual({

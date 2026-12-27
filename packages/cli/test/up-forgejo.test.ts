@@ -9,6 +9,7 @@ import {
   forgeEffectorShapes,
   forgeEffectors,
   forgeGitAuth,
+  forgeGitUsername,
   forgeRepoResolver,
 } from "../src/up-forge.ts";
 
@@ -261,6 +262,8 @@ describe("Forgejo effectors, git and repository", () => {
       authorization: `Basic ${btoa(`factory-bot:${TOKEN}`)}`,
     });
     expect(await auth(new URL("https://github.com/acme/widget.git"), signal)).toBeUndefined();
+    // #416: the git proxy authenticates as the coordinator does, so it gets the same username.
+    expect(forgeGitUsername(await connect().forge)).toBe("factory-bot");
   });
 
   it("resolves the configured repository's default branch and tip, and nothing else", async () => {

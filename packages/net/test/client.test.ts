@@ -345,6 +345,89 @@ describe("git sessions over the Unix socket", () => {
     ]);
   });
 
+  // #416: a forge that authenticates tokens under its own HTTPS username (GitLab's `oauth2`)
+  // gets it from the credential, at open and on every refresh.
+  it("carries the forge username with the credential", async () => {
+    const expiresAt = Date.now() + 60_000;
+    const session = { ...remote, expiresAt };
+    const updated = Promise.withResolvers<void>();
+    handler = (req, body, res) => {
+      if (req.method === "POST") return reply(201, JSON.stringify(session))(req, body, res);
+      if (req.method === "PUT") updated.resolve();
+      res.writeHead(204);
+      res.end();
+    };
+    let calls = 0;
+    const client = createGitProxyClient({ socketPath });
+    const opened = await client.open({
+      ...scope,
+      expiresAt,
+      credential: async () => ({
+        ok: true as const,
+        value: {
+          token: `test-token-gitlab-${++calls}`,
+          expiresAt: calls === 1 ? Date.now() + 400 : expiresAt,
+          username: "oauth2",
+        },
+      }),
+    });
+    expect(opened).toEqual({ ok: true, value: session });
+    await updated.promise;
+    expect(JSON.parse(seen[0]?.body ?? "")).toMatchObject({
+      credential: { token: "test-token-gitlab-1", username: "oauth2" },
+    });
+    expect(JSON.parse(seen[1]?.body ?? "")).toEqual({
+      token: "test-token-gitlab-2",
+      expiresAt,
+      username: "oauth2",
+    });
+    await client.close(session.id);
+  });
+
+  // A username the proxy would refuse (Basic auth splits on the first colon) is a credential we
+  // do not have, and a session's forge user cannot change under it.
+  it("refuses a username the proxy would reject, and a refresh that renames one", async () => {
+    const expiresAt = Date.now() + 60_000;
+    handler = (req, body, res) =>
+      req.method === "POST"
+        ? reply(201, JSON.stringify({ ...remote, expiresAt }))(req, body, res)
+        : res.writeHead(204).end();
+    const client = createGitProxyClient({ socketPath });
+    for (const username of ["oauth2:extra", "oauth2\n", "ünicode", "u".repeat(257)]) {
+      expect(
+        await client.open({
+          ...scope,
+          expiresAt,
+          credential: async () => ({
+            ok: true as const,
+            value: { token: "test-token", expiresAt, username },
+          }),
+        }),
+      ).toMatchObject({ ok: false, error: { code: "credential_unavailable" } });
+    }
+    expect(seen).toEqual([]);
+    let calls = 0;
+    const opened = await client.open({
+      ...scope,
+      expiresAt,
+      credential: async () => ({
+        ok: true as const,
+        value: {
+          token: `test-token-${++calls}`,
+          expiresAt: calls === 1 ? Date.now() + 100 : expiresAt,
+          // A second forge's username on the same session: the proxy refuses it, so the client
+          // keeps the credential the session authenticates with.
+          ...(calls === 1 ? { username: "oauth2" } : {}),
+        },
+      }),
+    });
+    expect(opened.ok).toBe(true);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(calls).toBeGreaterThan(1);
+    expect(seen.map((x) => x.method)).toEqual(["POST"]);
+    await client.close(remote.id);
+  });
+
   it("aborts a pending refresh before revoking, even if the provider finishes later", async () => {
     const started = Promise.withResolvers<AbortSignal>();
     const token = Promise.withResolvers<{

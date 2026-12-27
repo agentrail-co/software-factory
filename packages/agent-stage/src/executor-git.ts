@@ -8,7 +8,7 @@ import type {
 import { fail, messageOf, ok, type Step } from "./errors.ts";
 import type { Attempt } from "./executor-attempt.ts";
 import { commitAll, push, remoteTip } from "./git.ts";
-import { sessionUrlSecrets } from "./secrets.ts";
+import { basicAuthSecrets, sessionUrlSecrets } from "./secrets.ts";
 import { signOffHistory } from "./sign-off.ts";
 
 export const DEFAULT_BOT_IDENTITY = {
@@ -26,7 +26,13 @@ export async function openGitSession(
     const got = await this.wait("git_proxy_timeout", "resolve git credential", () =>
       deps.gitCredential(request.repo.slug, AbortSignal.any([signal, this.halt.signal])),
     );
-    if (got.ok) this.guard.addCredential(got.value.token);
+    if (got.ok) {
+      this.guard.addCredential(got.value.token);
+      // Also the pair the proxy sends it as, which the forge may reflect: its encoding depends on
+      // the forge's own username, so it follows the credential rather than GitHub's shape (#416).
+      for (const form of basicAuthSecrets(got.value.token, got.value.username))
+        this.guard.addCredential(form);
+    }
     return got;
   };
   let opened: Result<GitSession>;

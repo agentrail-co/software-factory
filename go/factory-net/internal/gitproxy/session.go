@@ -34,9 +34,13 @@ type Stage struct {
 	Iteration int    `json:"iteration,omitempty"`
 	Branch    string `json:"branch,omitempty"`
 }
+
+// A forge credential as HTTP Basic: the secret is the password, and each forge expects its own
+// username beside it (#416). An empty Username means GitHub's x-access-token.
 type Credential struct {
 	Token     string `json:"token"`
 	ExpiresAt int64  `json:"expiresAt"`
+	Username  string `json:"username,omitempty"`
 }
 type Request struct {
 	ID        *string  `json:"id,omitempty"`
@@ -80,6 +84,7 @@ type session struct {
 	attempt       attempt
 	repo          string
 	upstream      string
+	user          string // the forge username the session authenticates with, fixed at open (#416)
 	refs          []string
 	reach         string
 	secret        string
@@ -132,8 +137,36 @@ func validRef(ref string) bool {
 	return true
 }
 
+// The default keeps GitHub sessions, and the factory's own local git backend, working for a
+// client that names no username. The TypeScript side spells the same default in
+// packages/harness/src/secrets.ts (basicAuthSecrets), which redacts what this sends.
+const defaultGitUsername = "x-access-token"
+
+// The username the forge sees, with GitHub's default applied.
+func credentialUser(c Credential) string {
+	if c.Username == "" {
+		return defaultGitUsername
+	}
+	return c.Username
+}
+
+// Basic auth splits the user from the password on the first colon, and the pair rides in a
+// header, so a username carrying a colon, a control character or anything outside printable
+// ASCII is refused rather than silently reinterpreted.
+func validUsername(user string) bool {
+	if len(user) > 256 {
+		return false
+	}
+	for _, c := range []byte(user) {
+		if c < 0x20 || c > 0x7e || c == ':' {
+			return false
+		}
+	}
+	return true
+}
+
 func validCredential(c Credential) bool {
-	return c.Token != "" && len(c.Token) <= 8192 && !strings.ContainsAny(c.Token, "\r\n\x00") && c.ExpiresAt > time.Now().UnixMilli()
+	return c.Token != "" && len(c.Token) <= 8192 && !strings.ContainsAny(c.Token, "\r\n\x00") && validUsername(c.Username) && c.ExpiresAt > time.Now().UnixMilli()
 }
 
 func validRequest(r Request) bool {
@@ -204,7 +237,7 @@ func (p *Proxy) Open(r Request) (Remote, error) {
 	}
 	if existing != nil {
 		if (id != "" && id != existing.remote.ID) || existing.attempt != key || existing.repo != r.Repo ||
-			existing.upstream != r.Upstream || existing.reach != r.Reach || !slices.Equal(existing.refs, refs) ||
+			existing.upstream != r.Upstream || existing.user != r.Credential.Username || existing.reach != r.Reach || !slices.Equal(existing.refs, refs) ||
 			existing.initialExpiry != r.ExpiresAt || existing.maxExpiresAt != r.MaxExpiresAt {
 			return Remote{}, ErrConflict
 		}
@@ -231,7 +264,7 @@ func (p *Proxy) Open(r Request) (Remote, error) {
 	secret := randomKey(32)
 	ctx, cancel := context.WithCancel(p.ctx)
 	remote := Remote{id, "http://" + addr + "/" + id + "/" + secret, r.ExpiresAt}
-	s := &session{ctx: ctx, cancel: cancel, attempt: key, repo: r.Repo, upstream: r.Upstream, refs: refs, reach: r.Reach, secret: secret, remote: remote, credential: r.Credential,
+	s := &session{ctx: ctx, cancel: cancel, attempt: key, repo: r.Repo, upstream: r.Upstream, user: r.Credential.Username, refs: refs, reach: r.Reach, secret: secret, remote: remote, credential: r.Credential,
 		initialExpiry: r.ExpiresAt, maxExpiresAt: r.MaxExpiresAt, deadline: now.Add(time.UnixMilli(r.ExpiresAt).Sub(now))}
 	p.sessions[id], p.attempts[key] = s, s
 	s.timer = time.AfterFunc(time.Until(s.deadline), func() {
@@ -326,6 +359,11 @@ func (p *Proxy) Update(id string, c Credential) error {
 	s := p.sessions[id]
 	if s == nil || !s.live(time.Now()) {
 		return ErrMissing
+	}
+	// The forge a session authenticates to cannot change under it: a refresh that names a
+	// different username would also leave the previous encoding unredacted (#416).
+	if c.Username != s.user {
+		return ErrInvalid
 	}
 	s.credential = c
 	return nil

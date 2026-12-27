@@ -9,6 +9,7 @@ import {
   bindForgeDirectory,
   connectGitLab,
   type ForgeFetch,
+  forgeGitUsername,
   GITLAB_EFFECTOR_SHAPES,
   gitLabEffectors,
   gitLabGitAuth,
@@ -263,6 +264,8 @@ describe("GitLab effectors, git and repository", () => {
       authorization: `Basic ${btoa(`oauth2:${TOKEN}`)}`,
     });
     expect(await auth(new URL("https://github.com/acme/tools.git"), signal)).toBeUndefined();
+    // #416: the git proxy authenticates as the coordinator does, so it gets the same username.
+    expect(forgeGitUsername(await connect().forge)).toBe("oauth2");
   });
 
   it("resolves the configured project's default branch and tip, and nothing else", async () => {

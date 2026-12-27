@@ -52,7 +52,12 @@ import {
   modelLaneBindingName,
   sandboxSpec,
 } from "../src/sandbox-spec.ts";
-import { createSecretGuard, redactDeep, sessionUrlSecrets } from "../src/secrets.ts";
+import {
+  basicAuthSecrets,
+  createSecretGuard,
+  redactDeep,
+  sessionUrlSecrets,
+} from "../src/secrets.ts";
 import {
   excludePattern,
   excludeSetupFiles,
@@ -701,6 +706,24 @@ describe("secrets", () => {
       expect(guard.redact(text)).toBe(text);
       expect(guard.checkEnv({ CUSTOM_VALUE: text })).toEqual([]);
     }
+  });
+
+  // #416: the proxy's Authorization is encoded with the forge's own username, so what is
+  // redacted follows the credential instead of assuming GitHub's shape.
+  it("redacts the Basic credential the git proxy sends, under any forge's username", () => {
+    const token = "test-token-gitlab-416";
+    const guard = createSecretGuard();
+    for (const form of basicAuthSecrets(token, "oauth2")) guard.addCredential(form);
+    const encoded = btoa(`oauth2:${token}`);
+    expect(guard.redact(`authorization: Basic ${encoded}`)).toBe("authorization: [redacted]");
+    expect(guard.redact(`user oauth2:${token}`)).toBe("user [redacted]");
+    expect(guard.leaks(encoded)).toBe(true);
+    // No username: GitHub's, which the factory's own local git backend also expects.
+    expect(basicAuthSecrets(token)).toEqual([
+      `x-access-token:${token}`,
+      btoa(`x-access-token:${token}`),
+      `Basic ${btoa(`x-access-token:${token}`)}`,
+    ]);
   });
 
   it("redacts the session URL and its secret parts, everywhere in a value", () => {

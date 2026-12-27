@@ -106,6 +106,30 @@ export function createSecretGuard(): SecretGuard {
 }
 
 /**
+ * The username the git proxy sends a forge credential under when the credential names none
+ * (GitHub's, and what the factory's own local git backend expects). factory-net spells the same
+ * default in `go/factory-net/internal/gitproxy/session.go` (`defaultGitUsername`).
+ */
+export const DEFAULT_GIT_USERNAME = "x-access-token";
+
+/**
+ * The Basic credential the git proxy presents to a forge, in every spelling that could leak: the
+ * `user:token` pair and its base64, with and without the `Basic ` scheme. The token alone is
+ * redacted anyway; these catch a reflected `Authorization`, whose encoding depends on the forge's
+ * own username (`oauth2` on GitLab, the token owner's login on Forgejo) (#416).
+ */
+export function basicAuthSecrets(token: string, username = DEFAULT_GIT_USERNAME): string[] {
+  const pair = `${username}:${token}`;
+  try {
+    const encoded = btoa(pair);
+    return [pair, encoded, `Basic ${encoded}`];
+  } catch {
+    // btoa refuses a code point above U+00FF: nothing was encoded, so nothing extra can leak.
+    return [pair];
+  }
+}
+
+/**
  * The parts of a git session URL that carry its secret: the URL itself, its
  * user info, and any long path segment or query value. The URL's format is the
  * proxy's business, so everything that could be the secret is redacted.

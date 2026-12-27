@@ -180,11 +180,14 @@ export const GITLAB_EFFECTOR_SHAPES: readonly Pick<
   ...(guarantee === undefined ? {} : { guarantee }),
 }));
 
+/** GitLab takes a token as an OAuth2 password, whatever user it belongs to. */
+export const GITLAB_GIT_USERNAME = "oauth2";
+
 /** Git over HTTPS to the GitLab instance only, with the token as an OAuth2 password. */
 export function gitLabGitAuth(forge: Pick<GitLabForge, "origin" | "token">): GitAuth {
   return async (url) => {
     if (url.origin !== forge.origin) return undefined;
-    return { authorization: `Basic ${btoa(`oauth2:${forge.token}`)}` };
+    return { authorization: `Basic ${btoa(`${GITLAB_GIT_USERNAME}:${forge.token}`)}` };
   };
 }
 
@@ -372,6 +375,15 @@ export const forgeEffectors = (forge: Forge): Effector[] =>
 
 export const forgeGitAuth = (forge: Forge): GitAuth =>
   forge.kind === "gitlab" ? gitLabGitAuth(forge) : forgejoGitAuth(forge);
+
+/**
+ * The HTTPS username this forge expects its token under (#416). The same value `forgeGitAuth`
+ * signs its own requests with, so the git proxy authenticates as the coordinator does: GitLab
+ * takes `oauth2`, Forgejo takes the token owner's login, and GitHub (no `--forge`) takes
+ * `x-access-token`, which the proxy applies when a credential names no username.
+ */
+export const forgeGitUsername = (forge: Forge): string =>
+  forge.kind === "gitlab" ? GITLAB_GIT_USERNAME : forge.identity.login;
 
 export const forgeRepoResolver = (forge: Forge) =>
   forge.kind === "gitlab" ? gitLabRepoResolver(forge) : forgejoRepoResolver(forge);

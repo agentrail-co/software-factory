@@ -197,7 +197,7 @@ func TestRefreshExpiryAndRevocation(t *testing.T) {
 	if httpStatus(t, discovery(s.RemoteURL)) != 200 || value.Load() != token {
 		t.Fatal("initial credential missing")
 	}
-	if err := p.Update(s.ID, Credential{"test-token-new", time.Now().Add(time.Minute).UnixMilli()}); err != nil {
+	if err := p.Update(s.ID, Credential{Token: "test-token-new", ExpiresAt: time.Now().Add(time.Minute).UnixMilli()}); err != nil {
 		t.Fatal(err)
 	}
 	if httpStatus(t, discovery(s.RemoteURL)) != 200 || value.Load() != "test-token-new" {

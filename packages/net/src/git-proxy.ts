@@ -1,4 +1,5 @@
 import type {
+  GitCredential,
   GitProxy,
   GitPushRecord,
   GitSession,
@@ -8,7 +9,7 @@ import type {
 import type { NetClientOptions } from "./client.ts";
 import { socketAPI } from "./socket-api.ts";
 
-type Credential = { token: string; expiresAt: number };
+type Credential = GitCredential;
 type GitProxyClient = GitProxy & {
   extend: NonNullable<GitProxy["extend"]>;
   freeze: NonNullable<GitProxy["freeze"]>;
@@ -18,6 +19,8 @@ type Watch = {
   expiresAt: number;
   credential: GitSessionRequest["credential"];
   credentialExpiresAt: number;
+  /** The forge username the session opened with: factory-net refuses a refresh that renames it. */
+  username?: string | undefined;
   extensions: number;
   controller: AbortController;
   refresh?: NodeJS.Timeout;
@@ -28,6 +31,15 @@ const maxDelay = 2_147_483_647;
 
 function validSessionID(id: string): boolean {
   return id !== "." && id !== ".." && sessionID.test(id);
+}
+
+/**
+ * Printable ASCII without `:`, which Basic auth splits the user from the password on, and in the
+ * length factory-net's own `validUsername` accepts. A credential the proxy would refuse is a
+ * credential we do not have.
+ */
+function validUsername(username: string | undefined): boolean {
+  return username === undefined || (username.length <= 256 && /^[ -9;-~]+$/.test(username));
 }
 
 function isExpiry(v: unknown): v is { expiresAt: number } {
@@ -95,6 +107,7 @@ async function getCredential(
     if (
       result.ok &&
       result.value.token &&
+      validUsername(result.value.username) &&
       Number.isSafeInteger(result.value.expiresAt) &&
       result.value.expiresAt > Date.now()
     )
@@ -162,7 +175,9 @@ export function createGitProxyClient(
         if (signal.aborted) return;
         const result = await getCredential(watch.credential, signal);
         if (signal.aborted) return;
-        if (result.ok) {
+        // A provider that renames the session's forge user is refused by the proxy: keep the
+        // credential the session authenticates with and retry rather than break it (#416).
+        if (result.ok && (result.value.username ?? "") === (watch.username ?? "")) {
           const sent = await call(
             "PUT",
             `${sessionPath(id)}/credential`,
@@ -271,6 +286,7 @@ export function createGitProxyClient(
       watch.id = id;
       watch.expiresAt = session.value.expiresAt;
       watch.credentialExpiresAt = credential.value.expiresAt;
+      watch.username = credential.value.username;
       watches.set(id, watch);
       expire(watch);
       refresh(id, watch);

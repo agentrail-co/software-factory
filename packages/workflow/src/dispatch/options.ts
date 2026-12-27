@@ -2,6 +2,7 @@ import type { NodeId, StageInstance } from "@agentrail/contracts";
 import type { StoreTransaction } from "@agentrail/store";
 import type {
   AgentStageRequest,
+  GitCredential,
   GitProxy,
   GitSession,
   LeaseId,
@@ -103,10 +104,7 @@ export type LeaseAccess = {
   git?: {
     proxy: GitProxy;
     /** The upstream credential the proxy fetches when it needs one. Never sent to a worker. */
-    credential(
-      repo: string,
-      signal: AbortSignal,
-    ): Promise<Result<{ token: string; expiresAt: number }>>;
+    credential(repo: string, signal: AbortSignal): Promise<Result<GitCredential>>;
     /** Where the attempt's sandbox connects from. */
     reach(request: AgentStageRequest, worker: WorkerGrant): "loopback" | "docker";
     /**

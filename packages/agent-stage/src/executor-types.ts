@@ -1,6 +1,6 @@
 import type { HarnessDriver, PriceTable } from "@agentrail/harness";
 import type { EgressPolicy, Sandbox } from "@agentrail/sandbox";
-import type { BlobStore, GitProxy, Result } from "@agentrail/workflow";
+import type { BlobStore, GitCredential, GitProxy, Result } from "@agentrail/workflow";
 import type { Step } from "./errors.ts";
 import type { EgressInput, SandboxEntry } from "./sandbox-spec.ts";
 import type { SkillFetcher } from "./skills.ts";
@@ -25,10 +25,7 @@ export type AgentStageDeps = {
    * The upstream credential for a repository, handed to the git proxy, which fetches it when it
    * needs it. It never reaches the sandbox.
    */
-  gitCredential(
-    repo: string,
-    signal: AbortSignal,
-  ): Promise<Result<{ token: string; expiresAt: number }>>;
+  gitCredential(repo: string, signal: AbortSignal): Promise<Result<GitCredential>>;
   blobs: BlobStore;
   /** The model proxy's base URL as the sandbox sees it (no path). Per provider: `SandboxEntry.modelProxyUrl`. */
   modelProxyUrl: string;

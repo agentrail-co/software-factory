@@ -419,6 +419,28 @@ export interface AgentStageExecutor {
  * session URL that works only for one repository and pushes only to `pushRefs`; the proxy adds
  * the upstream credential on the way out, so the sandbox never holds one.
  */
+/**
+ * The upstream credential the git proxy presents to the forge, as HTTP Basic (#416). Every forge
+ * takes the secret as the password and expects its own username beside it, so the username
+ * belongs to the credential, not to the proxy: GitHub wants `x-access-token`, GitLab wants
+ * `oauth2`, and Forgejo wants the token owner's login. The proxy never shows either part to the
+ * sandbox, and redacts the pair it actually sends (raw and base64) from anything the forge
+ * streams back.
+ */
+export type GitCredential = {
+  token: string;
+  /** The session stops authenticating at this time (ms since the epoch). */
+  expiresAt: number;
+  /**
+   * The HTTPS username to send the token under. Absent: `x-access-token`, which is GitHub's and
+   * what the factory's own local git backend expects. 1-256 characters, no `:`, no control
+   * character and nothing outside printable ASCII; the proxy refuses anything else. It is fixed
+   * for the life of a session: a refresh that names a different username is refused, since the
+   * forge a session authenticates to cannot change under it.
+   */
+  username?: string;
+};
+
 export type GitSessionRequest = {
   loopBranch?: LoopBranchIdentity;
   /**
@@ -444,7 +466,7 @@ export type GitSessionRequest = {
    */
   pushRefs: string[];
   /** Upstream credential, fetched by the proxy client when needed and never sent to the sandbox. */
-  credential(signal: AbortSignal): Promise<Result<{ token: string; expiresAt: number }>>;
+  credential(signal: AbortSignal): Promise<Result<GitCredential>>;
   /** The session stops working at this time (ms since the epoch). */
   expiresAt: number;
   /**

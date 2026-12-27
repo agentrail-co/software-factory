@@ -68,8 +68,11 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, bridge bool) {
 	}
 }
 
+// What must never cross back from the forge: the token, the session secret, and the Basic
+// credential as it was actually sent, raw and encoded (#416).
 func sensitive(c Credential, secret string) []string {
-	return []string{c.Token, secret, base64.StdEncoding.EncodeToString([]byte("x-access-token:" + c.Token))}
+	pair := credentialUser(c) + ":" + c.Token
+	return []string{c.Token, secret, pair, base64.StdEncoding.EncodeToString([]byte(pair))}
 }
 
 // Keep an overlap across reads. Never write a partial match at a buffer edge.
@@ -132,7 +135,7 @@ func (p *Proxy) forward(r *http.Request, s *session, svc service, body io.Reader
 			req.Header.Set("Content-Encoding", "gzip")
 		}
 	}
-	req.SetBasicAuth("x-access-token", c.Token)
+	req.SetBasicAuth(credentialUser(c), c.Token)
 	res, err := p.client.Do(req)
 	if err != nil {
 		return nil, c, done, err
