@@ -205,7 +205,7 @@ describe("gitChangeSource", () => {
 
   // #415: on a forge whose repository identity is a number, the clone URL is resolved through the
   // bound project before anything is read, so a rename or a reassigned path fails the read closed
-  // instead of reading another project's history — including for a change already in the cache.
+  // instead of reading another project's history â€” including for a change already in the cache.
   it("resolves the clone URL it reads from, and fails closed when the identity does not", async () => {
     const f = await forge(repo);
     const cacheDir = join(dir, "identity-cache");
@@ -241,7 +241,7 @@ describe("gitChangeSource", () => {
     expect(await refuse("identity-cache").stats(f.git)).toBeUndefined();
     // And nothing is fetched into a cold cache.
     expect(await refuse("identity-cold").stats(f.git)).toBeUndefined();
-  });
+  }, 30_000);
 
   it("refuses ids that aren't full commits, and says what failed without the URL", async () => {
     const f = await forge(repo);

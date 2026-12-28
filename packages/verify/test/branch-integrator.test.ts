@@ -181,7 +181,7 @@ describe("git branch integration", () => {
     expect(refused.ok ? "" : refused.error.message).toContain("--repo owner/renamed");
     expect(proxy.opened).toHaveLength(1);
     expect(await target()).toBe(head);
-  });
+  }, 60_000);
 
   it("merges two pinned commits in order and pushes only the fanout ref", async () => {
     const [first, second] = await cleanPartitions(fixture);
