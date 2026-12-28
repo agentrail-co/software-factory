@@ -118,7 +118,10 @@ export const DEFAULT_GIT_USERNAME = "x-access-token";
  * redacted anyway; these catch a reflected `Authorization`, whose encoding depends on the forge's
  * own username (`oauth2` on GitLab, the token owner's login on Forgejo) (#416).
  */
-export function basicAuthSecrets(token: string, username = DEFAULT_GIT_USERNAME): string[] {
+export function basicAuthSecrets(
+  token: string,
+  username = DEFAULT_GIT_USERNAME,
+): [string, string, string] {
   const pair = `${username}:${token}`;
   // base64 the UTF-8 bytes, matching what the proxy actually sends (`base64.StdEncoding` over the
   // Go string's UTF-8 bytes in go/factory-net/internal/gitproxy/http.go). btoa encodes Latin-1 and

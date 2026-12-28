@@ -45,6 +45,7 @@ import type {
   ContextRecordKind,
   ContextReservationHolder,
 } from "@agentrail/contracts";
+import { basicAuthSecrets } from "@agentrail/harness/secrets";
 import type { AgentStageRequest, LeaseAccess } from "@agentrail/workflow";
 import type { SecretStore } from "./up-secrets.ts";
 
@@ -58,10 +59,12 @@ export function wireCoordinatorCredentials(
   warn?: (message: string) => void,
 ) {
   const stored = new Map<string, string[]>();
-  const expiring = new Map<string, number>();
+  // A token can be issued under more than one Basic username. Each pair has its own lifetime.
+  const expiring = new Map<string, { secrets: string[]; expiresAt: number }>();
   let warnedFull = false;
   function pruneExpired(time: number) {
-    for (const [token, expiry] of expiring) if (expiry <= time) expiring.delete(token);
+    for (const [pair, credential] of expiring)
+      if (credential.expiresAt <= time) expiring.delete(pair);
     if (expiring.size < MAX_LIVE_GIT_TOKENS) warnedFull = false;
   }
   const register = (name: string, value: string | undefined) => {
@@ -100,7 +103,7 @@ export function wireCoordinatorCredentials(
       ])
         if (value) yield value;
       for (const values of stored.values()) yield* values;
-      yield* expiring.keys();
+      for (const credential of expiring.values()) yield* credential.secrets;
     },
     gitCredential(
       resolve: GitCredential,
@@ -113,16 +116,19 @@ export function wireCoordinatorCredentials(
           if (!result.ok) return result;
           const time = now();
           pruneExpired(time);
-          const { token, expiresAt } = result.value;
+          const { token, username, expiresAt } = result.value;
           if (expiresAt <= time) return result;
-          const previous = expiring.get(token);
+          const forms = basicAuthSecrets(token, username);
+          const pair = forms[0];
+          const previous = expiring.get(pair);
           if (previous === undefined && expiring.size >= MAX_LIVE_GIT_TOKENS) {
             const message = `Git credential registry at its cap of ${MAX_LIVE_GIT_TOKENS} live tokens. Retry after a token expires.`;
             if (!warnedFull) {
               warnedFull = true;
               warn?.(message);
             }
-            const retryAfterMs = Math.max(1000, Math.min(...expiring.values()) - time);
+            const earliest = Math.min(...Array.from(expiring.values(), (entry) => entry.expiresAt));
+            const retryAfterMs = Math.max(1000, earliest - time);
             const error = { code: "credential_unavailable", message, retryAfterMs };
             if (!waitForCapacity || signal.aborted) return { ok: false, error };
             try {
@@ -133,7 +139,8 @@ export function wireCoordinatorCredentials(
             if (signal.aborted) return { ok: false, error };
             continue;
           }
-          expiring.set(token, Math.max(previous ?? 0, expiresAt));
+          if (previous) previous.expiresAt = Math.max(previous.expiresAt, expiresAt);
+          else expiring.set(pair, { secrets: [token, ...forms], expiresAt });
           return result;
         }
       };

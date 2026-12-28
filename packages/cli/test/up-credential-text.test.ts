@@ -6,8 +6,9 @@ import { allEvents, checkout, factoryYaml, OWNER, SLUG } from "./wave4/support.t
 it("factory up scrubs registered integration and freshly issued git credentials from notes and dispatched context", async () => {
   const signing = "test-token-f85-intake";
   const gitToken = "test-token-f85-installation";
-  const pasted = `check ${signing} and ${gitToken}`;
-  const clean = "check [redacted] and [redacted]";
+  const authorization = `Basic ${btoa(`oauth2:${gitToken}`)}`;
+  const pasted = `check ${signing}, ${gitToken} and ${authorization}`;
+  const clean = "check [redacted], [redacted] and [redacted]";
   const c = await checkout({
     short: true,
     files: {
@@ -40,7 +41,7 @@ spec:
         secrets: memorySecretStore({ "intake.alerts.signing_secret": signing }),
         gitCredential: async () => ({
           ok: true,
-          value: { token: gitToken, expiresAt: Date.now() + 60_000 },
+          value: { token: gitToken, username: "oauth2", expiresAt: Date.now() + 60_000 },
         }),
       },
     });

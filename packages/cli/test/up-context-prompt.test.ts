@@ -243,7 +243,9 @@ describe("wireContextPrompt (P2-42)", () => {
     await get("test-token-new", signal);
     // A wall-clock correction exposes whether insertion removed the old entry.
     now = 12;
-    expect([...registry.credentials()]).toEqual(["test-token-new"]);
+    expect([...registry.credentials()]).toContain("test-token-new");
+    expect([...registry.credentials()]).not.toContain("test-token-old");
+    expect([...registry.credentials()]).not.toContain(btoa("x-access-token:test-token-old"));
   });
 
   it("bounds the Git token registry while protecting issued live tokens (P2-F96)", async () => {
@@ -265,7 +267,7 @@ describe("wireContextPrompt (P2-42)", () => {
       error: { retryAfterMs: 1000 },
     });
     expect((await get("test-token-0", signal)).ok).toBe(true);
-    expect([...registry.credentials()]).toHaveLength(1024);
+    expect(registry.gitAtCapacity()).toBe(true);
     const solo = registry.gitCredential(
       async (token) => ({ ok: true, value: { token, expiresAt: now + 5000 } }),
       true,
@@ -275,7 +277,7 @@ describe("wireContextPrompt (P2-42)", () => {
       },
     );
     expect((await solo("test-token-new", signal)).ok).toBe(true);
-    expect([...registry.credentials()]).toHaveLength(1024);
+    expect(registry.gitAtCapacity()).toBe(true);
     expect([...registry.credentials()]).not.toContain("test-token-500");
   });
 
@@ -294,7 +296,7 @@ describe("wireContextPrompt (P2-42)", () => {
     await store.create("linear.token", "test-token-linear-discarded");
     const git = registry.gitCredential(async () => ({
       ok: true,
-      value: { token: "test-token-git", expiresAt: f.clock() + 60_000 },
+      value: { token: "test-token-git", username: "oauth2", expiresAt: f.clock() + 60_000 },
     }));
     await git(WEB, new AbortController().signal);
     expect([...registry.credentials()]).toEqual(
@@ -308,7 +310,8 @@ describe("wireContextPrompt (P2-42)", () => {
     );
     expect([...registry.credentials()]).not.toContain("test-token-linear-discarded");
     const shapes = `sk-ant-test-token-${"a".repeat(24)} ghp_${"b".repeat(36)}`;
-    const text = `visible ${opaque} ${shapes} test-token-during-briefing`;
+    const authorization = `Basic ${btoa("oauth2:test-token-git")}`;
+    const text = `visible ${opaque} ${shapes} test-token-during-briefing ${authorization}`;
     await f.addRecord("conv_cents", "convention", {
       scope: { level: "repository", repository: WEB },
       title: "Accounting",
@@ -332,14 +335,12 @@ describe("wireContextPrompt (P2-42)", () => {
       },
     });
     const built = await load?.(stageRequest());
-    expect(
-      built?.pack?.items[0]?.text.endsWith("visible [redacted] [redacted] [redacted] [redacted]"),
-    ).toBe(true);
-    expect(
-      built?.briefing?.entries[0]?.title === "visible [redacted] [redacted] [redacted] [redacted]",
-    ).toBe(true);
+    const scrubbed = "visible [redacted] [redacted] [redacted] [redacted] [redacted]";
+    expect(built?.pack?.items[0]?.text.endsWith(scrubbed)).toBe(true);
+    expect(built?.briefing?.entries[0]?.title === scrubbed).toBe(true);
     f.advance(60_000);
     expect([...registry.credentials()]).not.toContain("test-token-git");
+    expect([...registry.credentials()]).not.toContain(authorization);
   });
 
   it("builds a fenced context pack with agent-written records marked and instruction payloads trapped", async () => {
