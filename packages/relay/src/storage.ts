@@ -20,8 +20,13 @@ export function deliveryPage<T extends { seq: number }>(
   after: number,
   deliveries: T[],
 ): Omit<Page, "deliveries"> & { deliveries: T[] } {
-  let cursor = Math.max(after, state.acked);
+  let cursor = after;
   const missing: MissingRange[] = [];
+  // A cursor behind acked (e.g. a reset state dir) asks for rows the ack already deleted.
+  if (state.acked > cursor) {
+    missing.push({ from: cursor + 1, through: state.acked });
+    cursor = state.acked;
+  }
   for (const { seq } of deliveries) {
     if (seq > cursor + 1) missing.push({ from: cursor + 1, through: seq - 1 });
     cursor = seq;
