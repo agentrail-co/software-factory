@@ -55,6 +55,18 @@ describe("native on-device dictation", () => {
     expect(f.heard).toHaveBeenCalledWith("stage two");
     expect(f.listener()).toBeUndefined();
   });
+  it("releases the listener when the native recognizer fails to start", async () => {
+    const f = fixture();
+    f.native.start = vi.fn(async () => {
+      throw new Error("recognizer unavailable");
+    });
+    await f.voice.start();
+    // The adapter re-throws, so the controller surfaces the error and the transcript
+    // listener registered before start() is removed rather than left dangling.
+    expect(f.native.start).toHaveBeenCalled();
+    expect(f.voice.getSnapshot().status).toBe("error");
+    expect(f.listener()).toBeUndefined();
+  });
   it("discards cancelled audio and ignores old events after restart", async () => {
     const f = fixture();
     await f.voice.start();
