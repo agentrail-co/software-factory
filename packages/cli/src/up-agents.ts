@@ -29,8 +29,8 @@
  * | findings | up-findings.ts: the weekly findings report on this coordinator's timer (P2-44) |
  * | previews | up-previews.ts: the in-process worker's preview gate, on 127.0.0.1 in solo mode (ADR-0020, P2-41) |
  * | team policy | up-policy.ts: the `team_policy` domain in the engine; its read and set for the server (P2-47) |
- * | live sessions | up-wave4-sessions.ts: one ring of each lease's harness events, `runSession`'s stream (ADR-0020 §5) |
- * | task profiles' resources | up-wave4-resources.ts over up-resources.ts: resolved from `.factory/resources` at HEAD when the request is built (ADR-0019 §7, P2-46) |
+ * | live sessions | up-wave4-sessions.ts: one ring of each lease's harness events, `runSession`'s stream (ADR-0020 Â§5) |
+ * | task profiles' resources | up-wave4-resources.ts over up-resources.ts: resolved from `.factory/resources` at HEAD when the request is built (ADR-0019 Â§7, P2-46) |
  * | path reservations | `contextReservations` (@agentrail/workflow) over the context service, given to the dispatcher (`reserveThrough`, P2-40b, P2-49) |
  * | the context prompt's paths, the preview range | up-wave4-wiring.ts: a branch's partition paths (`pathsFor`), `--preview-ports` for the dispatcher (`previewsOn`) |
  *
@@ -246,12 +246,11 @@ export async function prepareAgents(input: AgentsInput): Promise<AgentsStarted> 
       throw error;
     }
   }
-  // A forge resolves its clone URL through the project id it bound at startup, so a rename or a
-  // path reassigned to another project refuses instead of reading the wrong repository (#415).
-  // GitHub's path is a slug: the installation is scoped to the repositories it names.
   const cloneUrl = local
     ? () => local.bare
-    : (rt.cloneUrl ?? (forge ? forgeCloneUrl(forge) : (slug: string) => `${web}/${slug}.git`));
+    : forge
+      ? forgeCloneUrl(forge)
+      : (rt.cloneUrl ?? ((slug: string) => `${web}/${slug}.git`));
   const changes = gitChangeSource({
     cloneUrl,
     ...(gitAuth && { gitAuth }),
@@ -350,7 +349,7 @@ export async function prepareAgents(input: AgentsInput): Promise<AgentsStarted> 
     clock: now,
     ...(plan && { restricted: { blobs, directory, credentials: textCredentials.credentials } }),
   });
-  // The team policy (P2-47, ADR-0019 §2): its domain on the `team_policy` stream, solo mode too
+  // The team policy (P2-47, ADR-0019 Â§2): its domain on the `team_policy` stream, solo mode too
   // (the server answers 404 there).
   const policy = wirePolicy();
   const mcpSettings = integrations.mcp;
@@ -405,7 +404,7 @@ export async function prepareAgents(input: AgentsInput): Promise<AgentsStarted> 
         ? [{ prefix: FILTERED_BOOTSTRAP_STREAM, domain: coordinatorFilteredDomain(store) }]
         : []),
     ],
-    // A team's policy (ADR-0019 §3), read from the policy domain's projection: a run's pin is
+    // A team's policy (ADR-0019 Â§3), read from the policy domain's projection: a run's pin is
     // checked against it when it starts. Solo mode has none.
     ...(plan ? { teamPolicy: { view: teamPolicyView } } : {}),
     ...(preflight ? { preflight } : {}),
@@ -430,9 +429,9 @@ export async function prepareAgents(input: AgentsInput): Promise<AgentsStarted> 
   }
   const contextService = context.attach(engine.core.handle);
   const policyService = policy.attach(engine.core);
-  // Live sessions (ADR-0020 §5): one ring for this coordinator.
+  // Live sessions (ADR-0020 Â§5): one ring for this coordinator.
   const sessions = liveSessions(now);
-  // P2-42, P2-46 (ADR-0019 §8): each attempt's context pack and intent briefing, built when the
+  // P2-42, P2-46 (ADR-0019 Â§8): each attempt's context pack and intent briefing, built when the
   // coordinator builds its request, so a remote worker's prompt has them too. Another run's title
   // isn't passed (`runTitle`): its requester may not be allowed to see it. A fanout branch's
   // paths are its partition's (P2-F74, P2-49). The work item can link records from its body.
@@ -491,7 +490,7 @@ export async function prepareAgents(input: AgentsInput): Promise<AgentsStarted> 
   // MCP on a team's workers (P2-F48): each lease's run token rides its handover, and factory-net's
   // data plane forwards the worker's `/mcp` to the gateway's TLS front. `lease` runs at claim time,
   // after the scheduler exists.
-  // With a resolved bundle, the run token allows the bundle's servers only (ADR-0019 §7).
+  // With a resolved bundle, the run token allows the bundle's servers only (ADR-0019 Â§7).
   const mintMcp = mcp && remoteMcpAccess(mcp);
   const workerMcp =
     plan && mcp && mintMcp
@@ -502,7 +501,7 @@ export async function prepareAgents(input: AgentsInput): Promise<AgentsStarted> 
         })
       : undefined;
 
-  // Task profiles' resources (P2-46, ADR-0019 §7): resolved from the git catalog at HEAD when an
+  // Task profiles' resources (P2-46, ADR-0019 Â§7): resolved from the git catalog at HEAD when an
   // attempt's request is built, only when some profile names resources.
   let profiles: Awaited<ReturnType<typeof wireProfileResources>>;
   try {
@@ -723,7 +722,7 @@ export async function prepareAgents(input: AgentsInput): Promise<AgentsStarted> 
       (forge ? forgeRepoResolver(forge) : repoResolver(github, host)),
     ...(contextPrompt || profiles ? { requestOptions } : {}),
     ...(previews ? { previews: previews.publish } : {}),
-    // The one live-session ring (ADR-0020 §5): the dispatcher's `sessionEvents` writes it, and
+    // The one live-session ring (ADR-0020 Â§5): the dispatcher's `sessionEvents` writes it, and
     // `runSession` reads it.
     sessions: sessions.ring,
     resolverInputs: resolverInputs(changes),
@@ -785,7 +784,7 @@ export async function prepareAgents(input: AgentsInput): Promise<AgentsStarted> 
     estimator: costEstimator({ prices: modelProxy.prices }),
     history: () => source.ledger(),
     scheduler,
-    // P2-40a (ADR-0019 §3): `.factory/` compiled again under the team policy whenever it
+    // P2-40a (ADR-0019 Â§3): `.factory/` compiled again under the team policy whenever it
     // changes, as it was compiled at start. Wired with the engine's `teamPolicy`: without it, every
     // submit after the first `team_policy.set` would be refused `stale_policy`.
     // A built-in the team policy refuses is left out with a warning, not a failed compile (P2-F82).

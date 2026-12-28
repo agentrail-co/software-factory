@@ -199,14 +199,13 @@ export function gitChangeSource(options: GitChangeSourceOptions): ChangeSource {
 
   /**
    * The cache repository for `repo`, holding `shas` (fetched when missing). `url` is the clone URL
-   * a caller has already resolved for this read; without one it is resolved here, which is also
-   * where a forge confirms the repository's identity (#415).
+   * the caller resolved for this read, including reads from a warm cache.
    */
   async function objects(
     repo: string,
     shas: string[],
-    signal?: AbortSignal,
-    url?: string,
+    signal: AbortSignal,
+    url: string,
   ): Promise<string> {
     const dir = await home();
     const gitDir = join(dir, `${repo.toLowerCase().replace("/", "__")}.git`);
@@ -223,7 +222,7 @@ export function gitChangeSource(options: GitChangeSourceOptions): ChangeSource {
           ["init", "--bare", "--quiet", "--template=", `--object-format=${format}`, gitDir],
           signal,
         );
-        const from = await origin(url ?? (await options.cloneUrl(repo, signal)));
+        const from = await origin(url);
         const credential =
           typeof from === "string" || !signal ? undefined : await options.gitAuth?.(from, signal);
         if (credential && !/^[ -~]+$/.test(credential.authorization))
@@ -269,9 +268,10 @@ export function gitChangeSource(options: GitChangeSourceOptions): ChangeSource {
     return gitDir;
   }
 
-  async function files(change: GitChange, signal?: AbortSignal): Promise<ChangeFile[]> {
+  async function files(change: GitChange, signal: AbortSignal): Promise<ChangeFile[]> {
+    const url = await options.cloneUrl(change.repo, signal);
     return diff(
-      await objects(change.repo, [change.baseSha, change.headSha], signal),
+      await objects(change.repo, [change.baseSha, change.headSha], signal, url),
       change,
       signal,
     );

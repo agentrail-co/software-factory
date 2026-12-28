@@ -269,13 +269,13 @@ describe("GitLab effectors, git and repository", () => {
   // #415: change reading and fan-out integration ask for the clone URL by slug. A GitLab project
   // keeps its id across a rename and leaves the old path free, so the URL is confirmed against the
   // bound id every time instead of being built from a recorded slug.
-  it("resolves a clone URL only for the project it bound, by id", async () => {
+  it("refuses slug-based Git access even for the project it bound, by id", async () => {
     const routes: Record<string, unknown> = { ...recorded };
     const { forge, fake } = connect(routes);
     const cloneUrl = forgeCloneUrl(await forge);
     const signal = AbortSignal.timeout(5_000);
     const before = fake.calls.length;
-    expect(await cloneUrl("acme/tools", signal)).toBe(`${ORIGIN}/acme/tools.git`);
+    await expect(cloneUrl("acme/tools", signal)).rejects.toThrow("bound to the repository ID");
     // It was read by id, the identity the effectors and dispatch act on.
     expect(fake.calls.slice(before).map((c) => new URL(c.url).pathname)).toEqual([
       "/api/v4/projects/42",
@@ -284,6 +284,8 @@ describe("GitLab effectors, git and repository", () => {
     await expect(cloneUrl("acme/other", signal)).rejects.toThrow(
       "only acme/tools is configured for GitLab",
     );
+    routes["projects/42"] = { id: 73, path_with_namespace: "acme/tools" };
+    await expect(cloneUrl("acme/tools", signal)).rejects.toThrow("does not match id 42");
     // A rename: the bound id now answers to another path, so the old one is refused with the
     // restart that rebinds it, not handed to git.
     routes["projects/42"] = { id: 42, path_with_namespace: "acme/renamed", default_branch: "main" };

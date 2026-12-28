@@ -266,12 +266,12 @@ describe("Forgejo effectors, git and repository", () => {
 
   // #415: a Forgejo repository keeps its id across a rename, so the path a change read or a
   // fan-out integration is about to use is confirmed against the bound id every time.
-  it("resolves a clone URL only for the repository it bound, by id", async () => {
+  it("refuses slug-based Git access even for the repository it bound, by id", async () => {
     const routes: Record<string, unknown> = { ...recorded };
     const { forge } = connect(routes);
     const cloneUrl = forgeCloneUrl(await forge);
     const signal = AbortSignal.timeout(5_000);
-    expect(await cloneUrl("acme/widget", signal)).toBe(`${ORIGIN}/acme/widget.git`);
+    await expect(cloneUrl("acme/widget", signal)).rejects.toThrow("bound to the repository ID");
     await expect(cloneUrl("acme/other", signal)).rejects.toThrow(
       "only acme/widget is configured for Forgejo",
     );

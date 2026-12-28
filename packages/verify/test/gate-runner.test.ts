@@ -238,6 +238,7 @@ describe("gitChangeSource", () => {
     );
     expect(cached).toMatchObject({ ok: false, error: { code: "change_unreadable" } });
     expect(cached.ok ? "" : cached.error.message).toContain("--repo acme/renamed");
+    expect(await refuse("identity-cache").stats(f.git)).toBeUndefined();
     // And nothing is fetched into a cold cache.
     expect(await refuse("identity-cold").stats(f.git)).toBeUndefined();
   });

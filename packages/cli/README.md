@@ -474,6 +474,10 @@ at startup. Git over HTTPS to the instance authenticates with the token, and the
 keeps the repository identity startup verified. A state directory keeps the forge and project
 it was started with: reusing it with another forge, project, or GitHub mode is refused.
 
+Change reading and fan-out integration require Git access pinned to the bound project ID.
+The current Git transport addresses projects by mutable path, so these operations refuse
+even when the path still matches at lookup. Use local mode for workflows that require them.
+
 Not yet covered in this mode: forge issue intake and status publishing, reviews, `--verify`,
 serving workers, and subgroups in `--repo` (GitLab). Merges and reverts refuse (`merge_policy`,
 `revert_unavailable`) until a merge policy and a revert backend are supplied, and push intake

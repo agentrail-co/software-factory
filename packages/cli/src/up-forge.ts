@@ -200,6 +200,8 @@ async function boundProject(
   signal: AbortSignal,
 ): Promise<{ ok: true; value: Record<string, unknown> } | { ok: false; error: string }> {
   const project = record(await get(forge, `projects/${forge.binding.repoId}`, signal), "a project");
+  if (String(project.id) !== forge.binding.repoId)
+    return { ok: false, error: `the returned project does not match id ${forge.binding.repoId}` };
   const path = project.path_with_namespace;
   if (typeof path !== "string" || !path) return { ok: false, error: "no path" };
   // The git proxy checks the clone URL against the work item's slug, and work items record the
@@ -228,7 +230,7 @@ export function gitLabRepoResolver(forge: GitLabForge) {
       error: { code: "repo_unreadable", message: `${slug}: ${message}` },
     });
     // The git proxy and the effectors compare the repository exactly, so a case variant is
-    // refused here — it would resolve and then fail at the git session or the effect (#94).
+    // refused here â€” it would resolve and then fail at the git session or the effect (#94).
     if (slug !== forge.binding.repo)
       return unreadable(`only ${forge.binding.repo} is configured for GitLab`);
     try {
@@ -392,15 +394,7 @@ export const forgeRepoResolver = (forge: Forge) =>
 /** How long a repository-identity lookup may take when its caller passes no deadline. */
 const IDENTITY_LOOKUP_MS = 30_000;
 
-/**
- * Where a forge repository is fetched from and pushed to, confirmed against the numeric identity
- * dispatch and the effectors use (#415). On GitLab and Forgejo a repository's identity is its id,
- * not its path: a rename leaves the old path free for another project, so a slug recorded in a
- * work item is not enough to clone from. Every change read and every fan-out integration resolves
- * its URL here, and anything but the bound project — another slug, a renamed project, a path that
- * now answers to a different id — refuses with the restart that rebinds it, rather than reading
- * from or pushing to the wrong repository.
- */
+/** Identify a renamed or reassigned project before reporting the transport limitation (#415). */
 export function forgeCloneUrl(
   forge: Forge,
 ): (repo: string, signal?: AbortSignal) => Promise<string> {
@@ -409,10 +403,15 @@ export function forgeCloneUrl(
     if (repo !== forge.binding.repo)
       throw new Error(`${repo}: only ${forge.binding.repo} is configured for ${name}`);
     const deadline = AbortSignal.timeout(IDENTITY_LOOKUP_MS);
+    const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
     const bound = await (forge.kind === "gitlab"
-      ? boundProject(forge, signal ? AbortSignal.any([signal, deadline]) : deadline)
-      : forgejoBoundRepository(forge, signal ? AbortSignal.any([signal, deadline]) : deadline));
+      ? boundProject(forge, stop)
+      : forgejoBoundRepository(forge, stop));
     if (!bound.ok) throw new Error(`${repo}: ${bound.error}`);
-    return `${forge.origin}/${forge.binding.repo}.git`;
+    // The next Git request could resolve this path to a new project, even immediately after
+    // a successful identity check. Neither the verifier nor the proxy can pin it on the wire.
+    throw new Error(
+      `${name} project ${forge.binding.repoId}: change reading and fan-out require a Git transport bound to the repository ID. Use --local for workflows that need these operations.`,
+    );
   };
 }
