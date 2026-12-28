@@ -375,11 +375,12 @@ export function createPushIntake(options: PushIntakeOptions) {
 
   /** How long a completed admission is kept. Without a maximum age, a replay verifies until
    * signedAt + window and admission is within the window of signedAt, so 2 x window from
-   * admission covers it; the day on top covers provider retries, which are re-signed. */
+   * admission covers it. Two days on top cover provider retries, which are re-signed: Slack's
+   * Delayed Events retries hourly for 24 hours. */
   function pruneAge(id: string) {
     const source = byId.get(id);
     const window = source?.adapter.signedWindowMs;
-    return source?.maxAgeMs ?? (window === undefined ? undefined : 2 * window + DAY_MS);
+    return source?.maxAgeMs ?? (window === undefined ? undefined : 2 * window + 2 * DAY_MS);
   }
 
   function freshness(delivery: VerifiedDelivery, now: number) {

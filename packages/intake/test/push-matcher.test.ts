@@ -360,7 +360,7 @@ it("prunes completed admissions past the configured age and retains pending work
   }
 });
 
-it("keeps a source's admissions without a maximum age for twice its signed window and a day (#483)", async () => {
+it("keeps a source's admissions without a maximum age for twice its signed window and two days (#483)", async () => {
   const intake = matcher([{ ...linearSource, workflow: "dev.issue-to-pr" }]);
   const delivery = inbound("checkout_linear", linear, "linear");
   const event = observation(intake, delivery);
@@ -372,7 +372,7 @@ it("keeps a source's admissions without a maximum age for twice its signed windo
       true,
     );
     // Linear signs a 60 s window; the row is aged from its admission at `now`.
-    const expires = now + 2 * 60_000 + 86_400_000;
+    const expires = now + 2 * 60_000 + 2 * 86_400_000;
     await intake.processDelivery(delivery, expires, directory, coordinator, store);
     expect(store.get(event.deliveryId)?.completed).toBe(true);
     await intake.processDelivery(delivery, expires + 1, directory, coordinator, store);
