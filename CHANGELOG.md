@@ -2,6 +2,35 @@
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.6.0 — 2026-12-28
+
+This release adds pull-request agent workflows (`dev.review-pull-request`), auto-wired `llm_judge` gates through the embedded model proxy and local gate runs, Slack webhook intake in `factory up`, optional Sentry error reporting, hosted workspace invitation-link enforcement, and reliability fixes across hosted run takeover, SSE usage tracking, workflow gate-repeat detection, and the CLI.
+
+### Added
+
+- Support pull-request agent workflows: submit pull requests as work items, check out PR heads (including forks, with base commit present) for read-only agent stages, and ship the `dev.review-pull-request` example workflow and review agent (#402, #380).
+- Run `llm_judge` gates through the embedded model proxy and in local `factory gate run` executions, preserving embedded judge spend across restarts (#437).
+- Wire Slack webhook intake into `factory up` (#453).
+- Add optional Sentry error reporting across `apps/hosted`, `apps/web`, and `apps/mobile` (#476).
+
+### Changed
+
+- Add `scripts/release/bump-version.ts` and a CI version-sync guard (`scripts/release/version-check.ts`) to keep tracked release version references in sync (#461).
+
+### Fixed
+
+- Improve hosted resilience and run-claim fencing: keep the API available through bursts of runs and preserve agent work across database outages (#473), fence overlapping or restarting servers so each agent runs once, retry runs whose takeover was refused or overtaken, and wait only for the tenant's own sandboxes (#477).
+- Parse complete SSE events and CR line endings in `SseUsageTracker`, check budgets after trailing usage flushes while keeping large SSE events, separate injected budget-error SSE frames, and preserve the last stage token cap after mid-stream lease revocation in `@agentrail/model-proxy` (#430).
+- Compare every blocking gate with per-gate fingerprints before calling a workflow failure repeated (#471), and exclude `info` findings from the failing-tests list (#467).
+- Find hoisted test runners anchored to the checkout root in `fail_to_pass` (#436), and read directory symlinks as their target in `@agentrail/github` (#435).
+- Gate the full Cargo workspace in `detectRust` (#464, #456), check `protected_paths` `paths_file` in `factory validate` (#448), report the bound hooks port in the `factory up` ready line (#466), leave pack-pinned files alone in `factory schemas --modelines` (#441), and warn when Docker cannot enforce the default disk limit (#459).
+- Hide unfinished workspace panels in the web app (#443) and hide the dictate button on mobile builds without a speech engine (#442).
+
+### Security
+
+- Require an invitation link to join a hosted workspace instead of matching unverified emails (#474).
+- Harden pull-request head sandboxes: pin both head and base SHAs, expose no preview port, and refuse to run the repository runner or trust `.factory-out` over pull-request trees (#402, #380).
+
 ## 0.5.0 — 2026-12-24
 
 This release adds Aider and Goose agent harnesses, Forgejo and GitLab support in `factory up --agents`, first-class Ollama, OpenAI-compatible, and Gemini model-proxy upstreams, `factory completion` and `factory import-symphony`, gate stages without inputs, a `resolve_gate` UI, forge-neutral workflow effects, and a wide set of security, Windows, and workflow state-machine fixes.

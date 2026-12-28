@@ -1,6 +1,6 @@
 # Software Factory Documentation
 
-Software Factory is an open-source, local-first orchestration and verification platform for AI coding agents (**Claude Code**, **OpenAI Codex**, **Gemini CLI**, **OpenCode**, **Pi**, and ACP agents), built by [AgentRail](https://agentrail.co/?utm_source=github&utm_medium=docs&utm_campaign=software-factory).
+Software Factory is an open-source, local-first orchestration and verification platform for AI coding agents (**Claude Code**, **OpenAI Codex**, **Gemini CLI**, **Goose**, **Aider**, **OpenCode**, **Pi**, and ACP agents), built by [AgentRail](https://agentrail.co/?utm_source=github&utm_medium=docs&utm_campaign=software-factory).
 
 ## User & Operator Guides
 
@@ -30,7 +30,7 @@ Software Factory is an open-source, local-first orchestration and verification p
 | [AgentRail Simulations as Gates](agentrail-simulations.md) | Use an AgentRail simulation scenario as a Factory gate |
 | [Goose](goose.md) | Run goose as the agent: configuration, model proxy, tool permissions, and limits |
 | [Aider](aider.md) | Run Aider as the agent: configuration, model proxy, tool permissions, and limits |
-| [Config Examples](../examples/README.md) | Validated `factory/v1beta1` examples: issue-to-PR, split-feature fanout, Pareto performance optimization, SRE investigation, DevOps plan/apply, and verify-only |
+| [Config Examples](../examples/README.md) | Validated `factory/v1beta1` examples: issue-to-PR, pull-request review, split-feature fanout, Pareto performance optimization, SRE investigation, DevOps plan/apply, and verify-only |
 | [CLI Reference](../packages/cli/README.md) | `init`, `baseline`, `schemas`, `plan`, `explain`, `validate`, `doctor`, `simulate`, `run`, `change-group`, `replay`, `findings`, `up` and `github-app`, plus CEL scopes. `factory --help` lists every command, including `worker`, `runner`, `replica`, `relay`, `team`, `pack` and the `autonomy` operator commands |
 
 ### Deployment & Clients
