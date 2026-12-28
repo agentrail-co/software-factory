@@ -14,6 +14,7 @@ type CursorState = { seq: number; acked: number; dropped: number };
 
 /** Sequence allocation, retention deletion, and the ack cursor are transactional. Between
  * acked and seq, every absent row therefore identifies an eviction, even across a restart.
+ * Below acked, every row was deleted by an ack, so a cursor behind it gets that range too.
  * Stop at the page boundary so unreturned rows are never reported as missing. */
 export function deliveryPage<T extends { seq: number }>(
   state: CursorState,
@@ -22,7 +23,6 @@ export function deliveryPage<T extends { seq: number }>(
 ): Omit<Page, "deliveries"> & { deliveries: T[] } {
   let cursor = after;
   const missing: MissingRange[] = [];
-  // A cursor behind acked (e.g. a reset state dir) asks for rows the ack already deleted.
   if (state.acked > cursor) {
     missing.push({ from: cursor + 1, through: state.acked });
     cursor = state.acked;
