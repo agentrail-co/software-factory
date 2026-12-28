@@ -21,7 +21,7 @@
 # Base image versions are inlined (tag + digest travel together): a build-arg
 # override would change the tag while the digest still selects the pinned image.
 
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.5-debian@sha256:3dddea58e1f8f2240eca906b023fedb944f9a8352515a35309fd0c879fe00aaa AS manifests
+FROM --platform=$BUILDPLATFORM oven/bun:1.5.0-debian@sha256:5093ee12bc622d7a9bff71ead39a6f248e68d4161646ed6a208daa9464464709 AS manifests
 WORKDIR /app
 COPY package.json bun.lock ./
 COPY --parents ./apps/*/package.json ./packages/*/package.json ./spikes/*/package.json ./
@@ -44,7 +44,7 @@ RUN case "${TARGETARCH}" in \
     bun -p 'require("./packages/cli/package.json").version' > /out/version
 
 # factory-net (git proxy and egress gateway), statically linked.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS net-build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS net-build
 ARG TARGETARCH
 WORKDIR /src
 COPY go/factory-net/go.mod go/factory-net/go.sum ./
@@ -57,7 +57,7 @@ ENV CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH}
 RUN bun /tmp/notices.ts > /out-net-notices.txt && \
     go build -trimpath -ldflags="-s -w -X main.version=$(cat /tmp/version)" -o /out/factory-net ./cmd/factory-net
 
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS runtime
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates curl git && \
     rm -rf /var/lib/apt/lists/* && \
@@ -88,7 +88,7 @@ ENTRYPOINT ["factory", "runner", "run"]
 # Node is copied out of a digest-pinned node:24-bookworm-slim image (bookworm matches the
 # runtime stage's glibc; a trixie-built binary can require a newer glibc) rather than
 # installed from the NodeSource setup script, so builds never execute a remote script as root.
-FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS node
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS node
 FROM runtime AS with-agents
 USER root
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
