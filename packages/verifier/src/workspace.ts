@@ -228,7 +228,8 @@ export function redactCredentials(
   return (
     text
       // Finds `://` first: starting at the scheme takes seconds on one long word of output.
-      .replace(/(?<=[a-z][a-z0-9+.-]*):\/\/[^/\s@]+@/gi, "://***@")
+      // Goes up to the last `@`, for a password with one in it.
+      .replace(/(?<=[a-z][a-z0-9+.-]*):\/\/[^/?#\s]+@/gi, "://***@")
       .replace(authorization, "[redacted]")
       .replace(/\b(?:gh[pousr]_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]+|AKIA[0-9A-Z]{16})\b/g, "[redacted]")
   );

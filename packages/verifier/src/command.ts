@@ -35,11 +35,13 @@ const EXCERPT_CHARS = 3_500;
 
 /**
  * Output has plain words after "basic" and "bearer", such as a test named "basic addition works".
- * So this takes any value after "Authorization:", and elsewhere only 16 or more characters with a
- * digit before a letter, four digits in a row, or base64 padding.
+ * So this takes any value after "Authorization:" on the same line, with any scheme or none. Elsewhere
+ * it takes only 16 or more characters with a digit before a letter, four digits in a row, or base64
+ * padding. The first lookahead only saves the lookbehind from running at every space or quote, which
+ * takes seconds on a long line of them.
  */
 const AUTHORIZATION =
-  /(?<=\bauthorization[\\"']*\s*[:=]\s*[\\"']*)(?:Bearer|Basic)\s+[\w.~+/=-]+|\b(?:Bearer|Basic)\s+(?=[\w.~+/=-]*(?:\d[a-z]|\d{4}|[a-z\d]={1,2}(?![\w.~+/=-])))[\w.~+/=-]{16,}/gi;
+  /(?=[\w.~+/=:%-])(?<=\bauthorization[\\"']*[^\S\r\n]*[:=][^\S\r\n]*[\\"']*)(?:[\w.-]+[^\S\r\n]+)?[\w.~+/=:%-]+|\b(?:Bearer|Basic)\s+(?=[\w.~+/=-]*(?:\d[a-z]|\d{4}|[a-z\d]={1,2}(?![\w.~+/=-])))[\w.~+/=-]{16,}/gi;
 
 /**
  * Whether a bare "Basic" value is padded base64 of `user:password`. Nearly every word decodes to
@@ -77,8 +79,6 @@ function cleanOutput(stream: string): string {
       "[redacted]",
     )
     .replace(/\bgithub_pat_\w+/g, "[redacted]")
-    // Up to the last `@`, for a password with one in it. The shared pattern stops at the first.
-    .replace(/(?<=[a-z][a-z0-9+.-]*):\/\/[^/?#\s]+@/gi, "://***@")
     .replace(/\bBasic\s+([a-z\d+/]{4,}={0,2})(?![\w+/=-])/gi, (match, value) =>
       isUserPassword(value) ? "[redacted]" : match,
     );

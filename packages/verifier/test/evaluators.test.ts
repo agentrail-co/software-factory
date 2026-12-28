@@ -243,6 +243,14 @@ describe("command gate", () => {
       "Authorization: Basic dXNlcjpwYXNz": "Authorization: [redacted]",
       "authorization: bearer abc": "authorization: [redacted]",
       '{"Authorization":"Bearer abc"}': '{"Authorization":"[redacted]"}',
+      "Authorization: token abc": "Authorization: [redacted]",
+      '{"authorization": "token abc"}': '{"authorization": "[redacted]"}',
+      '"{\\"authorization\\":\\"token abc\\"}"': '"{\\"authorization\\":\\"[redacted]\\"}"',
+      "authorization=abc": "authorization=[redacted]",
+      "Authorization: AWS key:abc/d=": "Authorization: [redacted]",
+      "Authorization: token abc\nFAIL adds": "Authorization: [redacted]\nFAIL adds",
+      "Authorization: abc\nFAIL adds": "Authorization: [redacted]\nFAIL adds",
+      "Authorization:\r\nFAIL adds": "Authorization:\r\nFAIL adds",
       [`sent Bearer ${random} to the API`]: "sent [redacted] to the API",
       "Bearer 0b9f6a52-1c1e-4b7a-9f0e-2d6c8e1a7b34": "[redacted]",
       "Basic dXNlcjpwYXNzd29yZA==": "[redacted]",
@@ -272,6 +280,40 @@ describe("command gate", () => {
       stdout: "clone https://user:p@ss@example.com/a@b then https://example.com/@scope/pkg",
     });
     expect(detail).toBe("clone https://***@example.com/a@b then https://example.com/@scope/pkg");
+  });
+
+  it("keeps an @ in a URL's query or fragment", async () => {
+    const lines = [
+      "https://example.com?u=a@y.com",
+      "https://example.com?u=b@y.com",
+      "https://example.com#a@y.com",
+      "https://example.com#b@y.com",
+    ];
+    for (const line of lines) expect((await run({ stdout: line })).detail).toBe(line);
+    const prints = await Promise.all(lines.map((line) => fingerprint(line)));
+    expect(new Set(prints).size).toBe(lines.length);
+  });
+
+  it("redacts a URL's password that has an @ in it from a verifier error", async () => {
+    const workspace = fakeWorkspace();
+    workspace.exec.mockRejectedValueOnce(
+      new Error("clone https://user:p@ss@example.com/a failed, see https://example.com?u=a@y.com"),
+    );
+    const outcome = await createCommandEvaluator().evaluate(gateContext(spec, { workspace }));
+    expect(outcome).toMatchObject({
+      result: "error",
+      summary:
+        "Verifier operation failed: clone https://***@example.com/a failed, see https://example.com?u=a@y.com",
+    });
+  });
+
+  // A pattern that backtracks takes several seconds on these, and the test times out.
+  it("redacts one very long line quickly", async () => {
+    for (const filler of [" ", '"', "a", "a@", "a://b", "authorization: "]) {
+      const line = filler.repeat(60_000 / filler.length);
+      const { detail } = await run({ stdout: `https://u:${line}\nAuthorization: token abc` });
+      expect(detail).toMatch(/Authorization: \[redacted\]$/);
+    }
   });
 
   it("drops only the last word of a full stream that is one line", async () => {
