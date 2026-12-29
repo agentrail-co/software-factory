@@ -542,7 +542,9 @@ spec:
     { shape: "no cases key", specLines: blockSpec() },
     {
       shape: "an inline spec with no cases key",
-      specLines: ["spec: { workflow: dev.issue-to-pr, variants: [{ id: baseline, baseline: true }] }"],
+      specLines: [
+        "spec: { workflow: dev.issue-to-pr, variants: [{ id: baseline, baseline: true }] }",
+      ],
     },
   ])("preserves untouched text when the suite has $shape", async ({ specLines }) => {
     const name = "flowy";
