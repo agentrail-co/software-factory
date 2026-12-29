@@ -23,6 +23,9 @@ export interface RouterFormDraft {
   rules: RouterRuleDraft[];
   classifierModel: string;
   classifierPrompt: string;
+  /** Kept on the draft so editing another field does not reset an existing router's limits. */
+  classifierTimeout: string;
+  classifierMaxTokens: number;
   classifierRoutes: Array<{ label: string; model: string; harness: string }>;
 }
 
@@ -96,6 +99,8 @@ export function defaultRouterDraft(name = "tiered-coding"): RouterFormDraft {
     ],
     classifierModel: "openai/gpt-4.1-mini",
     classifierPrompt: "Classify the task complexity as simple or complex.",
+    classifierTimeout: "5s",
+    classifierMaxTokens: 128,
     classifierRoutes: [
       { label: "simple", model: "openai/gpt-4.1-mini", harness: "" },
       { label: "complex", model: "anthropic/claude-opus-4-5", harness: "claude-code" },
@@ -151,8 +156,10 @@ export function serializeRouterDraft(draft: RouterFormDraft): string {
     lines.push("  classifier:");
     lines.push(`    model: ${draft.classifierModel.trim() || "openai/gpt-4.1-mini"}`);
     lines.push(`    prompt: ${yamlStr(draft.classifierPrompt.trim() || "Classify complexity.")}`);
-    lines.push("    timeout: 5s");
-    lines.push("    max_tokens: 128");
+    lines.push(`    timeout: ${draft.classifierTimeout.trim() || "5s"}`);
+    lines.push(
+      `    max_tokens: ${Number.isFinite(draft.classifierMaxTokens) ? draft.classifierMaxTokens : 128}`,
+    );
     lines.push("    routes:");
     const routes = draft.classifierRoutes.filter((r) => r.label.trim() && r.model.trim());
     for (const route of routes.length > 0
@@ -237,6 +244,14 @@ export function parseRouterDraft(text: string): RouterFormDraft | null {
     rules,
     classifierModel: asString(classifier.model) || base.classifierModel,
     classifierPrompt: asString(classifier.prompt) || base.classifierPrompt,
+    // Defaults apply only when the router omitted these, so an existing 30s/512 is not reset
+    // to the serializer's old hardcoded 5s/128 by an edit to an unrelated field.
+    classifierTimeout:
+      typeof classifier.timeout === "string" || typeof classifier.timeout === "number"
+        ? String(classifier.timeout)
+        : base.classifierTimeout,
+    classifierMaxTokens:
+      typeof classifier.max_tokens === "number" ? classifier.max_tokens : base.classifierMaxTokens,
     classifierRoutes: classifierRoutes.length > 0 ? classifierRoutes : base.classifierRoutes,
   };
 }

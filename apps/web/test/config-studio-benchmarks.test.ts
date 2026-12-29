@@ -73,6 +73,45 @@ spec:
     expect(parseRouterDraft(":::not yaml:::\n  - [")).toBeNull();
   });
 
+  // #503 review: the classifier's limits belong to the router, so editing an unrelated field
+  // must not reset them to the serializer's old hardcoded 5s/128.
+  it("carries an opened router's classifier limits through the form draft", () => {
+    const open = `apiVersion: factory/v1beta1
+kind: ModelRouter
+metadata:
+  name: triage
+spec:
+  strategy: classifier
+  default:
+    model: anthropic/claude-sonnet-4-5
+  classifier:
+    model: openai/gpt-4.1-mini
+    prompt: "Classify complexity."
+    timeout: 30s
+    max_tokens: 512
+    routes:
+      - label: simple
+        target: { model: openai/gpt-4.1-mini }
+`;
+    const draft = parseRouterDraft(open);
+    expect(draft).not.toBeNull();
+    if (!draft) return;
+    expect(draft.classifierTimeout).toBe("30s");
+    expect(draft.classifierMaxTokens).toBe(512);
+    // Editing an unrelated field (the default model) keeps the router's own limits.
+    const edited = serializeRouterDraft({ ...draft, defaultModel: "anthropic/claude-opus-4-5" });
+    expect(edited).toContain("timeout: 30s");
+    expect(edited).toContain("max_tokens: 512");
+    expect(edited).toContain("anthropic/claude-opus-4-5");
+
+    // A router that omits them still gets the documented defaults.
+    const bare = parseRouterDraft(
+      "kind: ModelRouter\nmetadata:\n  name: b\nspec:\n  strategy: classifier\n",
+    );
+    expect(bare?.classifierTimeout).toBe("5s");
+    expect(bare?.classifierMaxTokens).toBe(128);
+  });
+
   it("supports tree grouping, validation, filter/router simulation, atomic apply, and PR proposal", async () => {
     const { configStudio } = createFixtureStudio();
     const tree = await configStudio.tree();

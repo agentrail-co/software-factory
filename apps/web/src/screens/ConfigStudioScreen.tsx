@@ -13,7 +13,7 @@ import type {
   ConfigTestFilterResponse,
   ConfigValidateResponse,
 } from "@agentrail/contracts";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { EmptyState } from "../components/ui/empty-state.tsx";
 import { Skeleton } from "../components/ui/skeleton.tsx";
 import type {
@@ -256,6 +256,11 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
   const [routerDraft, setRouterDraft] = useState<RouterFormDraft>(() =>
     defaultRouterDraft("coding-tier"),
   );
+  // What the Model Router Builder is editing: a router that was opened (its path is pinned, so a
+  // field edit can never retarget another file), a router being created (its path still follows
+  // the name field), or nothing — the open document is not a router, so the Builder is refused.
+  // Tree membership alone cannot tell these apart: a benchmark is in the tree too (#503).
+  const [routerBinding, setRouterBinding] = useState<"opened" | "new" | null>(null);
   const [validation, setValidation] = useState<ConfigValidateResponse | null>(null);
   const [saveMode, setSaveMode] = useState<ConfigSaveMode>("atomic");
   const [prBranch, setPrBranch] = useState("");
@@ -282,6 +287,27 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
 
   const grouped = useMemo(() => groupConfigTree(tree?.entries ?? []), [tree]);
 
+  /**
+   * Shows a document that was just loaded. Both loading paths go through this — `openFile` and the
+   * mount effect's preferred-file read — so the Router Builder is always initialised from the
+   * document on screen instead of the stock template it starts out with (#503).
+   */
+  // Only state setters and a pure parser, so it is stable and the mount effect can depend on it.
+  const applyDocument = useCallback((path: string, text: string) => {
+    setActivePath(path);
+    setContent(text);
+    setDirty(false);
+    const openedDraft = parseRouterDraft(text);
+    if (openedDraft) {
+      setRouterDraft(openedDraft);
+      setRouterBinding("opened");
+    } else {
+      // Not a router: refuse the Builder rather than leave a stale draft editable over this file.
+      setRouterBinding(null);
+      setTab((current) => (current === "router-form" ? "code" : current));
+    }
+  }, []);
+
   async function openFile(path: string) {
     if (!studio) return;
     const res = await studio.readFile(path);
@@ -289,16 +315,23 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
       setError(res.error);
       return;
     }
-    setActivePath(res.value.path);
-    setContent(res.value.content);
-    // Seed the Router Form from the router actually being opened, so the form shows that router
-    // instead of the stock template it was initialised with. A non-router file leaves it alone.
-    const openedDraft = parseRouterDraft(res.value.content);
-    if (openedDraft) setRouterDraft(openedDraft);
-    setDirty(false);
+    applyDocument(res.value.path, res.value.content);
     setValidation(null);
     setSaveResult(null);
     setSaveError(null);
+  }
+
+  /** Enters the Builder from the current editor text, so unsaved YAML edits are not discarded. */
+  function enterRouterForm() {
+    const draft = parseRouterDraft(content);
+    if (!draft) {
+      setError(
+        "The Model Router Builder can only edit a valid ModelRouter document. Fix the YAML in the editor first.",
+      );
+      return;
+    }
+    setRouterDraft(draft);
+    setTab("router-form");
   }
 
   async function loadTree(selectPath?: string) {
@@ -337,9 +370,7 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
         if (preferred) {
           const loaded = await studio.readFile(preferred);
           if (!cancelled && loaded.ok) {
-            setActivePath(loaded.value.path);
-            setContent(loaded.value.content);
-            setDirty(false);
+            applyDocument(loaded.value.path, loaded.value.content);
           }
         }
       }
@@ -347,7 +378,7 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
     return () => {
       cancelled = true;
     };
-  }, [studio]);
+  }, [studio, applyDocument]);
 
   useEffect(() => {
     if (!promote) return;
@@ -484,16 +515,19 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
       setActivePath(`routers/${draft.name}.yaml`);
       setContent(serializeRouterDraft(draft));
       setDirty(true);
+      setRouterBinding("new");
       setTab("router-form");
     } else if (kind === "agent") {
       setActivePath("agents/reviewer.md");
       setContent(newAgentTemplate("reviewer", "coding-tier"));
       setDirty(true);
+      setRouterBinding(null);
       setTab("code");
     } else {
       setActivePath("benchmarks/issue-to-pr-bench.yaml");
       setContent(newBenchmarkTemplate("issue-to-pr-bench"));
       setDirty(true);
+      setRouterBinding(null);
       setTab("code");
     }
     setValidation(null);
@@ -501,12 +535,14 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
   }
 
   function syncRouterDraft(next: RouterFormDraft) {
+    // A document that is not a router never accepts Builder edits: writing router YAML under, say,
+    // a benchmark's path would propose that benchmark be replaced by a router (#503).
+    if (routerBinding === null) return;
     setRouterDraft(next);
-    // Keep editing the file that's open. Only a brand-new router (one not yet in the tree) follows
-    // the name field as it is typed; editing an existing router must never silently retarget — and
-    // overwrite — a different file such as routers/coding-tier.yaml (#503).
-    const editingExisting = (tree?.entries ?? []).some((e) => e.path === activePath);
-    if (!editingExisting) {
+    // An opened router keeps its own path, so a field edit can never retarget — and overwrite —
+    // another file such as routers/coding-tier.yaml. Only a router being created still follows the
+    // name field as it is typed.
+    if (routerBinding === "new") {
       setActivePath(`routers/${next.name.trim() || "custom-router"}.yaml`);
     }
     setContent(serializeRouterDraft(next));
@@ -585,7 +621,13 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
                 role="tab"
                 className="sf-studio__tab"
                 data-active={tab === "router-form"}
-                onClick={() => setTab("router-form")}
+                disabled={routerBinding === null}
+                title={
+                  routerBinding === null
+                    ? "Open a model router to use the Builder"
+                    : "Edit this router as a form"
+                }
+                onClick={enterRouterForm}
               >
                 Model Router Builder
               </button>
@@ -631,7 +673,7 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
             </div>
           )}
 
-          {tab === "router-form" && (
+          {tab === "router-form" && routerBinding !== null && (
             <div className="sf-studio__form">
               <div className="sf-studio__grid2">
                 <div className="sf-studio__field">
