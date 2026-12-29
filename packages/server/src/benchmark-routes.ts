@@ -5,7 +5,7 @@
  * `@agentrail/evals` (with optional external evaluators such as AgentRail Evaluations), and lets
  * operators append real runs as pinned benchmark cases directly from Run Detail.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import type { PriceTable } from "@agentrail/budgets";
 import {
@@ -27,7 +27,7 @@ import {
 } from "@agentrail/evals";
 import type { TeamPolicyView } from "@agentrail/workflow";
 import type { Context, Hono } from "hono";
-import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { isSeq, parseDocument, parse as parseYaml } from "yaml";
 import type { error as errorFn, jsonBody as jsonBodyFn } from "./app.ts";
 import { prepareBenchmarkExecutor } from "./benchmark-executor.ts";
 import { isRecord } from "./requests.ts";
@@ -247,9 +247,30 @@ export function benchmarkRoutes(
     });
     if (!added.ok) return error(c, 409, added.error);
 
+    // Refuse a case that would make the suite invalid (e.g. exceeding the schema's 200-case cap)
+    // rather than writing a suite the loader then skips, making it vanish from the Benchmarks
+    // screen. Nothing is written when this fails.
+    const revalidated = validate("BenchmarkSuite", added.suite);
+    if (!revalidated.ok) {
+      const first = revalidated.errors[0];
+      const detail = first ? `${first.pointer} ${first.message}` : "schema validation failed";
+      return error(c, 409, `benchmark case rejected: ${detail}`);
+    }
+
     if (entry.filePath) {
-      mkdirSync(benchDir!, { recursive: true });
-      writeFileSync(entry.filePath, stringifyYaml(added.suite), "utf8");
+      // Edit the existing file in place so comments, blank lines, the `# yaml-language-server`
+      // schema line and commented-out variants survive — the same approach `editDocument` in
+      // mcp-setup-routes.ts uses for factory.yaml and profiles. A full rewrite from the parsed
+      // object would silently delete everything that isn't data (#501).
+      const doc = parseDocument(readFileSync(entry.filePath, "utf8"));
+      if (doc.errors.length) {
+        return error(c, 422, `benchmark suite is not valid YAML: ${doc.errors[0]?.message}`);
+      }
+      const caseNode = doc.createNode(added.caseSpec);
+      const cases = doc.getIn(["spec", "cases"]);
+      if (isSeq(cases)) cases.add(caseNode);
+      else doc.setIn(["spec", "cases"], doc.createNode([added.caseSpec]));
+      writeFileSync(entry.filePath, doc.toString({ lineWidth: 0 }), "utf8");
     } else {
       memorySuites.set(name, added.suite);
     }

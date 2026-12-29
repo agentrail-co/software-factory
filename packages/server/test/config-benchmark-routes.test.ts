@@ -357,4 +357,117 @@ spec:
     );
     expect(qcRes.status).toBe(200);
   });
+
+  // #501: adding a case edits the file in place, so comments, blank lines, the schema line and
+  // commented-out variants survive — a full rewrite from the parsed object would delete them.
+  it("preserves comments and formatting when adding a benchmark case", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sf-bench-preserve-"));
+    temps.push(dir);
+    const suitePath = join(dir, ".factory", "benchmarks", "core.yaml");
+    mkdirSync(join(dir, ".factory", "benchmarks"), { recursive: true });
+    const original = `# yaml-language-server: $schema=../.schemas/benchmark-suite.schema.json
+# Owned by the platform team. Ask in #platform before changing the variants.
+apiVersion: ${API_VERSION}
+kind: BenchmarkSuite
+metadata:
+  name: core
+spec:
+  workflow: dev.issue-to-pr
+  repetitions: 3 # 5 costs about $40 a run
+  variants:
+    - id: baseline
+      baseline: true
+      model: anthropic/claude-sonnet-4-5
+    # Dropped 2026-11: gpt-4.1-mini failed the auth cases 3 times out of 3.
+    # - id: mini
+    #   model: openai/gpt-4.1-mini
+  cases:
+    # Regression for the November outage. Keep it.
+    - id: token-expiry
+      title: Fix token expiry edge case
+      expected_gates: { unit_tests: pass }
+`;
+    writeFileSync(suitePath, original, "utf8");
+    const server = createApp({
+      source: memorySource(),
+      version: "0.2.0",
+      me: LOCAL_OWNER,
+      port: () => 43110,
+      benchmarks: { factoryDir: dir },
+    });
+
+    const res = await server.fetch(
+      new Request(`${ORIGIN}/api/v0/benchmarks/core/cases`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          id: "retry-dedupe",
+          title: "Fix retry dedupe",
+          expectedGates: { unit_tests: "pass" },
+        }),
+      }),
+    );
+    expect(res.status).toBe(201);
+    const text = readFileSync(suitePath, "utf8");
+    // Every non-data line is still there.
+    expect(text).toContain(
+      "# yaml-language-server: $schema=../.schemas/benchmark-suite.schema.json",
+    );
+    expect(text).toContain("# Owned by the platform team.");
+    expect(text).toContain("#   model: openai/gpt-4.1-mini");
+    expect(text).toContain("# Regression for the November outage. Keep it.");
+    expect(text).toContain("repetitions: 3 # 5 costs about $40 a run");
+    // The new case was appended, and the original one kept.
+    expect(text).toContain("id: token-expiry");
+    expect(text).toContain("id: retry-dedupe");
+  });
+
+  // #501: adding a case past the schema's 200-case cap is refused, and the file is untouched.
+  it("refuses a case that would make the suite exceed the 200-case cap", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sf-bench-cap-"));
+    temps.push(dir);
+    const suitePath = join(dir, ".factory", "benchmarks", "full.yaml");
+    mkdirSync(join(dir, ".factory", "benchmarks"), { recursive: true });
+    const cases = Array.from(
+      { length: 200 },
+      (_, i) =>
+        `    - id: case-${i}\n      title: Case ${i}\n      expected_gates: { unit_tests: pass }`,
+    ).join("\n");
+    const original = `apiVersion: ${API_VERSION}
+kind: BenchmarkSuite
+metadata:
+  name: full
+spec:
+  workflow: dev.issue-to-pr
+  variants:
+    - id: baseline
+      baseline: true
+      model: anthropic/claude-sonnet-4-5
+  cases:
+${cases}
+`;
+    writeFileSync(suitePath, original, "utf8");
+    const server = createApp({
+      source: memorySource(),
+      version: "0.2.0",
+      me: LOCAL_OWNER,
+      port: () => 43110,
+      benchmarks: { factoryDir: dir },
+    });
+
+    const res = await server.fetch(
+      new Request(`${ORIGIN}/api/v0/benchmarks/full/cases`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          id: "one-too-many",
+          title: "One too many",
+          expectedGates: { unit_tests: "pass" },
+        }),
+      }),
+    );
+    expect(res.status).toBe(409);
+    // The file is byte-for-byte unchanged: no over-cap suite was written.
+    expect(readFileSync(suitePath, "utf8")).toBe(original);
+  });
 });
