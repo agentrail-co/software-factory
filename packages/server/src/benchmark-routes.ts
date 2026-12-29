@@ -78,10 +78,44 @@ function blockItem(caseSpec: unknown, indent: string, eol: string): string {
     .join(eol);
 }
 
+/** The new case as a single-line flow mapping, for splicing into a flow collection. */
+function flowItem(caseSpec: unknown): string {
+  const flow = stringifyYaml(caseSpec, { collectionStyle: "flow", lineWidth: 0 }).trim();
+  // A value holding a line break (a multi-line `success_criteria`) makes the flow serialiser fold
+  // onto further lines, which would break the single-line layout. JSON is valid YAML flow, so it
+  // is a safe fallback for exactly those values.
+  return flow.includes("\n") ? JSON.stringify(caseSpec) : flow;
+}
+
 /** Inserts `insert` at `at`, adding a line end first when `at` does not start a line. */
 function spliceAt(text: string, at: number, insert: string, eol: string): string {
   const lead = at > 0 && text[at - 1] !== "\n" ? eol : "";
   return `${text.slice(0, at)}${lead}${insert}${text.slice(at)}`;
+}
+
+/** `at`, advanced past the rest of its line when it does not already start one. */
+function lineStartAfter(text: string, at: number): number {
+  if (at === 0 || text[at - 1] === "\n") return at;
+  const nl = text.indexOf("\n", at);
+  return nl < 0 ? text.length : nl + 1;
+}
+
+/**
+ * True when `candidate` parses to exactly the original data with `caseSpec` appended to
+ * `spec.cases`. A splice that lands in the wrong place for a layout this code did not foresee
+ * fails here, so a wrong guess is downgraded to a reformat instead of reaching the file.
+ */
+function sameDataPlusCase(original: string, candidate: string, caseSpec: unknown): boolean {
+  try {
+    const expected = parseYaml(original);
+    const actual = parseYaml(candidate);
+    if (!isRecord(expected) || !isRecord(expected.spec)) return false;
+    const cases = Array.isArray(expected.spec.cases) ? expected.spec.cases : [];
+    (expected.spec as Record<string, unknown>).cases = [...cases, caseSpec];
+    return JSON.stringify(actual) === JSON.stringify(expected);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -89,11 +123,20 @@ function spliceAt(text: string, at: number, insert: string, eol: string): string
  * inserted item survives exactly: repeated blank lines, CRLF line ends, trailing lines and
  * flow-mapping spacing that re-serializing the whole document would normalise away (#501).
  *
- * Covers the three shapes the schema allows: a block sequence, a flow sequence (empty or not),
- * and no `cases` key at all. Returns undefined only for a shape it cannot place an item in, so
- * the caller can fall back to editing the parsed document.
+ * Covers the shapes the schema allows: a block sequence, a flow sequence, no `cases` key under a
+ * block `spec`, and no `cases` key under a flow `spec`. Every insert lands just past the last
+ * item rather than just before a closing bracket, so an existing trailing comma and a closing
+ * bracket sitting at the mapping key's own indentation both stay valid. The result is checked
+ * against the parsed data before it is returned, and undefined means the caller should fall back
+ * to editing the parsed document.
  */
 function spliceCaseIntoText(text: string, caseSpec: unknown): string | undefined {
+  const candidate = spliceCandidate(text, caseSpec);
+  if (candidate === undefined) return undefined;
+  return sameDataPlusCase(text, candidate, caseSpec) ? candidate : undefined;
+}
+
+function spliceCandidate(text: string, caseSpec: unknown): string | undefined {
   const doc = parseDocument(text);
   if (doc.errors.length) return undefined;
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
@@ -101,15 +144,16 @@ function spliceCaseIntoText(text: string, caseSpec: unknown): string | undefined
   if (!isMap(spec)) return undefined;
   const seq = doc.getIn(["spec", "cases"], true);
 
-  // `cases: [...]` or `cases: []` — splice inside the brackets, leaving the rest of the line be.
+  // `cases: [...]` — splice straight after the last item, so an existing trailing comma becomes
+  // the separator and a `]` on its own line keeps its indentation.
   if (isSeq(seq) && seq.flow === true) {
-    const seqRange = (seq as NodeRange)?.range;
-    if (!seqRange) return undefined;
-    const close = text.lastIndexOf("]", seqRange[1] - 1);
-    if (close <= seqRange[0]) return undefined;
-    const item = stringifyYaml(caseSpec, { collectionStyle: "flow", lineWidth: 0 }).trim();
-    const empty = text.slice(seqRange[0] + 1, close).trim().length === 0;
-    return `${text.slice(0, close)}${empty ? item : `, ${item}`}${text.slice(close)}`;
+    const end = (seq.items[seq.items.length - 1] as NodeRange)?.range?.[1];
+    if (end !== undefined) {
+      return `${text.slice(0, end)}, ${flowItem(caseSpec)}${text.slice(end)}`;
+    }
+    const open = (seq as NodeRange)?.range?.[0];
+    if (open === undefined || text[open] !== "[") return undefined;
+    return `${text.slice(0, open + 1)}${flowItem(caseSpec)}${text.slice(open + 1)}`;
   }
 
   // A block sequence — insert after the last item, at that item's own indentation.
@@ -121,19 +165,31 @@ function spliceCaseIntoText(text: string, caseSpec: unknown): string | undefined
     const dash = text.indexOf("-", lineStart);
     if (dash < 0 || dash > range[0]) return undefined;
     const indent = " ".repeat(dash - lineStart);
-    // range[1] is just past the last item's final line end, so the insert lands between that item
-    // and whatever follows (blank lines, trailing comments) without touching either.
-    return spliceAt(text, range[1], `${blockItem(caseSpec, indent, eol)}${eol}`, eol);
+    // An inline item can carry a trailing comment (`- {id: a} # note`), so step past the rest of
+    // the line; the insert then lands between that item and whatever follows (blank lines,
+    // trailing comments) without touching either.
+    return spliceAt(
+      text,
+      lineStartAfter(text, range[1]),
+      `${blockItem(caseSpec, indent, eol)}${eol}`,
+      eol,
+    );
   }
 
-  // No `cases` key: add the block at the end of `spec`, indented like spec's other keys.
   if (seq === undefined || seq === null) {
+    // `spec: { workflow: …, variants: [...] }` — add `cases` as one more flow pair.
+    if (spec.flow === true) {
+      const end = (spec.items[spec.items.length - 1]?.value as NodeRange)?.range?.[1];
+      if (end === undefined) return undefined;
+      return `${text.slice(0, end)}, cases: [${flowItem(caseSpec)}]${text.slice(end)}`;
+    }
+    // A block `spec` — add the block at its end, indented like spec's other keys.
     const specRange = (spec as NodeRange)?.range;
     const keyRange = (spec.items[0]?.key as NodeRange)?.range;
     if (!specRange || !keyRange) return undefined;
     const keyLineStart = text.lastIndexOf("\n", keyRange[0] - 1) + 1;
     const indent = text.slice(keyLineStart, keyRange[0]);
-    // Bail on a tab-indented or inline mapping rather than guess its layout.
+    // Bail on tab indentation rather than guess how wide a tab is meant to be here.
     if (indent.length === 0 || /[^ ]/.test(indent)) return undefined;
     const block = `${indent}cases:${eol}${blockItem(caseSpec, `${indent}  `, eol)}${eol}`;
     return spliceAt(text, specRange[1], block, eol);
@@ -294,14 +350,18 @@ export function benchmarkRoutes(
     if (authErr) return authErr;
     const name = c.req.param("suite");
     if (!SUITE_NAME.test(name)) return error(c, 400, "invalid benchmark suite name");
-    const entry = loadSuites().get(name);
-    if (!entry) return error(c, 404, `benchmark suite not found: ${name}`);
     const parsed = await jsonBody(c, 64 * 1024);
     if (!parsed.ok) return parsed.response;
     const b = parsed.value as Partial<AddBenchmarkCaseRequest>;
     if (!isRecord(b) || typeof b.title !== "string" || !isRecord(b.expectedGates)) {
       return error(c, 400, "title and expectedGates are required");
     }
+    // Read the suite *after* the last await: two overlapping adds would otherwise both build on
+    // the same snapshot, so both duplicate-ID checks pass and the file ends up with the id twice
+    // (the schema does not require unique ids), or the second memory write drops the first case.
+    // Everything from here to the write runs without yielding, so each add sees the previous one.
+    const entry = loadSuites().get(name);
+    if (!entry) return error(c, 404, `benchmark suite not found: ${name}`);
     const expectedGates: Record<string, "pass" | "fail"> = {};
     for (const [k, v] of Object.entries(b.expectedGates)) {
       if (v === "pass" || v === "fail") expectedGates[k] = v;
@@ -337,8 +397,9 @@ export function benchmarkRoutes(
       const originalText = readFileSync(entry.filePath, "utf8");
       let nextText = spliceCaseIntoText(originalText, added.caseSpec);
       if (nextText === undefined) {
-        // Not a block sequence (no cases yet, or a flow sequence): edit the parsed document, the
-        // way `editDocument` in mcp-setup-routes.ts does for factory.yaml and the profiles.
+        // A layout the splice does not cover, or one where it did not reproduce the data exactly:
+        // edit the parsed document, the way `editDocument` in mcp-setup-routes.ts does for
+        // factory.yaml and the profiles. Formatting may be normalised, but the data is correct.
         const doc = parseDocument(originalText);
         if (doc.errors.length) {
           return error(c, 422, `benchmark suite is not valid YAML: ${doc.errors[0]?.message}`);
@@ -348,9 +409,9 @@ export function benchmarkRoutes(
         else doc.setIn(["spec", "cases"], doc.createNode([added.caseSpec]));
         nextText = doc.toString({ lineWidth: 0 });
       }
-      // Validate the document that will actually be written, not the snapshot this request read:
-      // a concurrent add may have filled the suite since, and appending to the file on disk would
-      // otherwise store one case past the cap and report success.
+      // Validate the document that will actually be written rather than the appended object, so a
+      // splice that produced valid YAML but an invalid suite (one case past the schema's cap, say)
+      // is refused before the file is touched.
       let onDisk: unknown;
       try {
         onDisk = parseYaml(nextText);

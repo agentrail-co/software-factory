@@ -14,6 +14,7 @@ import {
   type ConfigValidateResponse,
 } from "@agentrail/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
 import { createApp, LOCAL_OWNER, memorySource } from "../src/index.ts";
 
 const temps: string[] = [];
@@ -129,6 +130,19 @@ function expectSingleInsertion(original: string, next: string): void {
   while (at < original.length && next[at] === original[at]) at++;
   expect(next.slice(0, at)).toBe(original.slice(0, at));
   expect(next.slice(at + added)).toBe(original.slice(at));
+}
+
+/** A block-style `spec:` with the given `cases` lines (none for a suite with no `cases` key). */
+function blockSpec(...caseLines: string[]): string[] {
+  return [
+    "spec:",
+    "  workflow: dev.issue-to-pr",
+    "  variants:",
+    "    - id: baseline",
+    "      baseline: true",
+    "      model: anthropic/claude-sonnet-4-5",
+    ...caseLines,
+  ];
 }
 
 const ORIGIN = "http://127.0.0.1:43110";
@@ -496,17 +510,42 @@ spec:
     expectSingleInsertion(original, text);
   });
 
-  // #507 review: the schema also allows a flow sequence and an absent `cases` key. Those shapes
-  // must preserve untouched text too, not fall back to re-serializing the whole document.
+  // #507 review: the schema allows far more layouts than a plain block sequence. Every one of
+  // them must preserve untouched text, not fall back to re-serializing the whole document, and
+  // none may be rejected: inserting before a closing bracket used to produce `},, {…}` on a
+  // trailing comma, and `]` at the mapping key's own indentation on a multiline flow sequence.
   it.each([
     {
       shape: "a flow sequence",
-      name: "flowy",
-      cases: "  cases: [{ id: first, title: First, expected_gates: { unit_tests: pass } }]",
+      specLines: blockSpec("  cases: [{ id: first, title: First, expected_gates: { u: pass } }]"),
+    },
+    {
+      shape: "a flow sequence ending in a comma",
+      specLines: blockSpec("  cases: [{ id: first, title: First, expected_gates: { u: pass } },]"),
+    },
+    {
+      shape: "a multiline flow sequence",
+      specLines: blockSpec(
+        "  cases: [",
+        "    { id: first, title: First, expected_gates: { u: pass } }",
+        "  ]",
+      ),
+    },
+    {
+      shape: "an inline item with a trailing comment",
+      specLines: blockSpec(
+        "  cases:",
+        "    - { id: first, title: First, expected_gates: { u: pass } } # the original case",
+      ),
     },
     // `cases: []` is not covered: the schema sets minItems 1, so such a file never loads.
-    { shape: "no cases key", name: "flowy", cases: undefined },
-  ])("preserves untouched text when the suite has $shape", async ({ name, cases }) => {
+    { shape: "no cases key", specLines: blockSpec() },
+    {
+      shape: "an inline spec with no cases key",
+      specLines: ["spec: { workflow: dev.issue-to-pr, variants: [{ id: baseline, baseline: true }] }"],
+    },
+  ])("preserves untouched text when the suite has $shape", async ({ specLines }) => {
+    const name = "flowy";
     const dir = mkdtempSync(join(tmpdir(), "sf-bench-shape-"));
     temps.push(dir);
     const suitePath = join(dir, ".factory", "benchmarks", `${name}.yaml`);
@@ -517,13 +556,7 @@ spec:
       "kind: BenchmarkSuite",
       "metadata:",
       `  name: ${name}`,
-      "spec:",
-      "  workflow: dev.issue-to-pr",
-      "  variants:",
-      "    - id: baseline",
-      "      baseline: true",
-      "      model: anthropic/claude-sonnet-4-5",
-      ...(cases ? [cases] : []),
+      ...specLines,
       "",
       "",
       "# trailing note kept after two blank lines",
@@ -606,5 +639,62 @@ ${cases}
     expect(res.status).toBe(409);
     // The file is byte-for-byte unchanged: no over-cap suite was written.
     expect(readFileSync(suitePath, "utf8")).toBe(original);
+  });
+
+  // #507 review: the suite used to be read before the request body was awaited, so two overlapping
+  // adds both built on the same snapshot. Both duplicate-ID checks passed and the file ended up
+  // with the same id twice — the schema does not require unique ids, so nothing caught it.
+  it("refuses a duplicate id from an add that overlaps another", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sf-bench-race-"));
+    temps.push(dir);
+    const suitePath = join(dir, ".factory", "benchmarks", "racy.yaml");
+    mkdirSync(join(dir, ".factory", "benchmarks"), { recursive: true });
+    writeFileSync(
+      suitePath,
+      [
+        `apiVersion: ${API_VERSION}`,
+        "kind: BenchmarkSuite",
+        "metadata:",
+        "  name: racy",
+        "spec:",
+        "  workflow: dev.issue-to-pr",
+        "  variants:",
+        "    - id: baseline",
+        "      baseline: true",
+        "  cases:",
+        "    - id: first",
+        "      title: First",
+        "      expected_gates: { unit_tests: pass }",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const server = createApp({
+      source: memorySource(),
+      version: "0.2.0",
+      me: LOCAL_OWNER,
+      port: () => 43110,
+      benchmarks: { factoryDir: dir },
+    });
+    const post = () =>
+      server.fetch(
+        new Request(`${ORIGIN}/api/v0/benchmarks/racy/cases`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            id: "same-id",
+            title: "Same id",
+            expectedGates: { unit_tests: "pass" },
+          }),
+        }),
+      );
+
+    // Started together, so the second resumes from its body parse only after the first has written.
+    const [a, b] = await Promise.all([post(), post()]);
+    expect([a.status, b.status].sort()).toEqual([201, 409]);
+    const written = parseYaml(readFileSync(suitePath, "utf8")) as {
+      spec: { cases: { id: string }[] };
+    };
+    expect(written.spec.cases.map((x) => x.id)).toEqual(["first", "same-id"]);
   });
 });
