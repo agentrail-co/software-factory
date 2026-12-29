@@ -11,6 +11,7 @@ import {
   defaultRouterDraft,
   freeRouterName,
   groupConfigTree,
+  modelRouterName,
   parseRouterDraft,
   serializeRouterDraft,
 } from "../src/model/config-studio.ts";
@@ -74,6 +75,62 @@ spec:
     expect(parseRouterDraft(":::not yaml:::\n  - [")).toBeNull();
   });
 
+  // #503 review: the Builder re-serializes the whole draft on every edit, so binding it to a router
+  // whose data the form cannot represent would silently drop that data on the next apply. Those
+  // routers must stay in the code editor (parseRouterDraft returns null) rather than load a lossy
+  // draft. Fields the serializer merely adds (an omitted timeout's default) are not a loss.
+  it("refuses the Builder for a router whose data it cannot preserve", () => {
+    const withLabels = `apiVersion: factory/v1beta1
+kind: ModelRouter
+metadata:
+  name: labelled
+  labels:
+    team: platform
+spec:
+  strategy: rules
+  default: { model: anthropic/claude-sonnet-4-5 }
+  rules:
+    - id: r1
+      when: "true"
+      target: { model: anthropic/claude-opus-4-5 }
+`;
+    // metadata.labels has no form field, so editing the Builder would delete it: refuse to bind.
+    expect(parseRouterDraft(withLabels)).toBeNull();
+
+    const routeDescription = `apiVersion: factory/v1beta1
+kind: ModelRouter
+metadata: { name: triage }
+spec:
+  strategy: classifier
+  default: { model: anthropic/claude-sonnet-4-5 }
+  classifier:
+    model: openai/gpt-4.1-mini
+    prompt: "Classify."
+    routes:
+      - label: simple
+        description: Cheap path for simple work
+        target: { model: openai/gpt-4.1-mini }
+`;
+    // The form drops a classifier route's description, so this router stays in the code editor too.
+    expect(parseRouterDraft(routeDescription)).toBeNull();
+
+    // A router the form fully represents still binds, even though it omits timeout/max_tokens.
+    const representable = `apiVersion: factory/v1beta1
+kind: ModelRouter
+metadata: { name: triage }
+spec:
+  strategy: classifier
+  default: { model: anthropic/claude-sonnet-4-5 }
+  classifier:
+    model: openai/gpt-4.1-mini
+    prompt: "Classify."
+    routes:
+      - label: simple
+        target: { model: openai/gpt-4.1-mini }
+`;
+    expect(parseRouterDraft(representable)).not.toBeNull();
+  });
+
   // #503 review: the classifier's limits belong to the router, so editing an unrelated field
   // must not reset them to the serializer's old hardcoded 5s/128.
   it("carries an opened router's classifier limits through the form draft", () => {
@@ -111,6 +168,23 @@ spec:
     );
     expect(bare?.classifierTimeout).toBe("5s");
     expect(bare?.classifierMaxTokens).toBe(128);
+  });
+
+  // #503 review: atomic apply writes a router to routers/<name>.yaml by identity, so the screen
+  // needs the document's name to tell when a rename would move the file and orphan the original.
+  it("reads a ModelRouter's identity name, and nothing else's", () => {
+    expect(
+      modelRouterName(
+        "apiVersion: factory/v1beta1\nkind: ModelRouter\nmetadata: { name: review }\n",
+      ),
+    ).toBe("review");
+    // A renamed draft reports the new name, so the screen can compare it against the opened path.
+    expect(modelRouterName("kind: ModelRouter\nmetadata:\n  name: renamed\nspec: {}\n")).toBe(
+      "renamed",
+    );
+    expect(modelRouterName("kind: BenchmarkSuite\nmetadata: { name: x }\n")).toBeNull();
+    expect(modelRouterName(":::not yaml:::\n  - [")).toBeNull();
+    expect(modelRouterName("kind: ModelRouter\nmetadata: {}\n")).toBeNull();
   });
 
   // #503 review: "+ Router" must not start on a path that already exists, or saving would

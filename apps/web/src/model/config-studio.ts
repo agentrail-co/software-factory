@@ -234,7 +234,7 @@ export function parseRouterDraft(text: string): RouterFormDraft | null {
       })
     : [];
 
-  return {
+  const draft: RouterFormDraft = {
     name: asString(metadata.name) || "custom-router",
     description: asString(metadata.description),
     strategy: spec.strategy === "classifier" ? "classifier" : "rules",
@@ -254,6 +254,57 @@ export function parseRouterDraft(text: string): RouterFormDraft | null {
       typeof classifier.max_tokens === "number" ? classifier.max_tokens : base.classifierMaxTokens,
     classifierRoutes: classifierRoutes.length > 0 ? classifierRoutes : base.classifierRoutes,
   };
+
+  // The Builder re-serializes the whole draft on every field edit, so it must not silently lose any
+  // data the document already carries. A router with data the form cannot model — `metadata.labels`,
+  // a classifier route `description`, or any field added to the schema later — would otherwise have
+  // that dropped the moment a field is touched and applied. Refuse the Builder (return null) unless
+  // every value present in the document survives the round-trip, so such routers stay in the code
+  // editor (#503). Fields the serializer *adds* (an omitted `timeout`'s documented default, say) are
+  // not a loss, so they don't disqualify the router.
+  let roundTrip: unknown;
+  try {
+    roundTrip = parseYaml(serializeRouterDraft(draft));
+  } catch {
+    return null;
+  }
+  return preserves(doc, roundTrip) ? draft : null;
+}
+
+/** True when every value present in `source` survives unchanged in `result` (extra keys allowed). */
+function preserves(source: unknown, result: unknown): boolean {
+  if (Array.isArray(source)) {
+    return (
+      Array.isArray(result) &&
+      source.length === result.length &&
+      source.every((v, i) => preserves(v, result[i]))
+    );
+  }
+  if (source && typeof source === "object") {
+    if (!result || typeof result !== "object" || Array.isArray(result)) return false;
+    const r = result as Record<string, unknown>;
+    return Object.entries(source as Record<string, unknown>).every(
+      ([k, v]) => k in r && preserves(v, r[k]),
+    );
+  }
+  return source === result;
+}
+
+/**
+ * The `metadata.name` of a ModelRouter document, or null if the text is not a ModelRouter. Config
+ * apply writes a router to `routers/<name>.yaml` by this identity (see `@agentrail/config`'s
+ * `applyConfig`), so the screen uses it to tell when a rename would move the file (#503 review).
+ */
+export function modelRouterName(text: string): string | null {
+  let doc: unknown;
+  try {
+    doc = parseYaml(text);
+  } catch {
+    return null;
+  }
+  const root = asRecord(doc);
+  if (root.kind !== "ModelRouter") return null;
+  return asString(asRecord(root.metadata).name).trim() || null;
 }
 
 /**

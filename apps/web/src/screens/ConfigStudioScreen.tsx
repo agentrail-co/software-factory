@@ -28,6 +28,7 @@ import {
   defaultRouterDraft,
   freeRouterName,
   groupConfigTree,
+  modelRouterName,
   newAgentTemplate,
   newBenchmarkTemplate,
   parseRouterDraft,
@@ -460,6 +461,21 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
         `.factory/${activePath} already exists. Rename this router before saving, or open that file to edit it.`,
       );
       return;
+    }
+    // Renaming an opened router cannot be applied atomically: `applyConfig` writes it to
+    // routers/<new name>.yaml by its identity and leaves the original file behind as an orphan,
+    // while the screen reloads the old path and shows the old name — so the rename silently
+    // vanishes (#503 review). Block it with a clear message; a PR proposal (human-reviewed) is
+    // still allowed, and rename-in-place is tracked as a follow-up.
+    if (routerBinding === "opened" && saveMode === "atomic") {
+      const renamedTo = modelRouterName(content);
+      const stem = activePath.replace(/^.*\//, "").replace(/\.ya?ml$/i, "");
+      if (renamedTo && renamedTo !== stem) {
+        setSaveError(
+          `Atomic apply can't rename a router yet: it would create .factory/routers/${renamedTo}.yaml and leave ${activePath} behind. Use "Propose as PR" to review the move, or keep the name "${stem}".`,
+        );
+        return;
+      }
     }
     setBusy(true);
     setSaveError(null);
