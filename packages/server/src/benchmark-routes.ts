@@ -27,7 +27,7 @@ import {
 } from "@agentrail/evals";
 import type { TeamPolicyView } from "@agentrail/workflow";
 import type { Context, Hono } from "hono";
-import { isSeq, parseDocument, parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { isMap, isSeq, parseDocument, parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import type { error as errorFn, jsonBody as jsonBodyFn } from "./app.ts";
 import { prepareBenchmarkExecutor } from "./benchmark-executor.ts";
 import { isRecord } from "./requests.ts";
@@ -67,38 +67,78 @@ function resolveFactoryRoot(factoryDir: string | undefined): string | undefined 
       : abs;
 }
 
-/**
- * Appends one case to a suite's `spec.cases` block sequence by splicing the text, so every byte
- * outside the inserted item survives exactly: repeated blank lines, CRLF line ends, trailing
- * lines and flow-mapping spacing that re-serializing the whole document would normalise away.
- * Returns undefined when the file's shape is not a non-empty block sequence, so the caller can
- * fall back to editing the parsed document (#501).
- */
-function spliceCaseIntoText(text: string, caseSpec: unknown): string | undefined {
-  const doc = parseDocument(text);
-  if (doc.errors.length) return undefined;
-  const seq = doc.getIn(["spec", "cases"], true);
-  if (!isSeq(seq) || seq.flow === true || seq.items.length === 0) return undefined;
-  const range = (
-    seq.items[seq.items.length - 1] as { range?: [number, number, number] } | undefined
-  )?.range;
-  if (!range) return undefined;
-  // The item's indentation is the column of the `-` that introduces it.
-  const lineStart = text.lastIndexOf("\n", range[0] - 1) + 1;
-  const dash = text.indexOf("-", lineStart);
-  if (dash < 0 || dash > range[0]) return undefined;
-  const indent = " ".repeat(dash - lineStart);
-  const eol = text.includes("\r\n") ? "\r\n" : "\n";
-  const item = stringifyYaml(caseSpec, { lineWidth: 0 })
+type NodeRange = { range?: [number, number, number] } | undefined | null;
+
+/** The new case as one block-sequence item, indented to sit under `indent`. */
+function blockItem(caseSpec: unknown, indent: string, eol: string): string {
+  return stringifyYaml(caseSpec, { lineWidth: 0 })
     .replace(/\r?\n$/, "")
     .split("\n")
     .map((line, i) => (i === 0 ? `${indent}- ${line}` : `${indent}  ${line}`))
     .join(eol);
-  // range[1] is just past the last item's final line end, so the insert lands between that item
-  // and whatever follows (blank lines, trailing comments) without touching either.
-  const at = range[1];
+}
+
+/** Inserts `insert` at `at`, adding a line end first when `at` does not start a line. */
+function spliceAt(text: string, at: number, insert: string, eol: string): string {
   const lead = at > 0 && text[at - 1] !== "\n" ? eol : "";
-  return `${text.slice(0, at)}${lead}${item}${eol}${text.slice(at)}`;
+  return `${text.slice(0, at)}${lead}${insert}${text.slice(at)}`;
+}
+
+/**
+ * Appends one case to a suite's `spec.cases` by splicing the text, so every byte outside the
+ * inserted item survives exactly: repeated blank lines, CRLF line ends, trailing lines and
+ * flow-mapping spacing that re-serializing the whole document would normalise away (#501).
+ *
+ * Covers the three shapes the schema allows: a block sequence, a flow sequence (empty or not),
+ * and no `cases` key at all. Returns undefined only for a shape it cannot place an item in, so
+ * the caller can fall back to editing the parsed document.
+ */
+function spliceCaseIntoText(text: string, caseSpec: unknown): string | undefined {
+  const doc = parseDocument(text);
+  if (doc.errors.length) return undefined;
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const spec = doc.get("spec", true);
+  if (!isMap(spec)) return undefined;
+  const seq = doc.getIn(["spec", "cases"], true);
+
+  // `cases: [...]` or `cases: []` — splice inside the brackets, leaving the rest of the line be.
+  if (isSeq(seq) && seq.flow === true) {
+    const seqRange = (seq as NodeRange)?.range;
+    if (!seqRange) return undefined;
+    const close = text.lastIndexOf("]", seqRange[1] - 1);
+    if (close <= seqRange[0]) return undefined;
+    const item = stringifyYaml(caseSpec, { collectionStyle: "flow", lineWidth: 0 }).trim();
+    const empty = text.slice(seqRange[0] + 1, close).trim().length === 0;
+    return `${text.slice(0, close)}${empty ? item : `, ${item}`}${text.slice(close)}`;
+  }
+
+  // A block sequence — insert after the last item, at that item's own indentation.
+  if (isSeq(seq) && seq.items.length > 0) {
+    const range = (seq.items[seq.items.length - 1] as NodeRange)?.range;
+    if (!range) return undefined;
+    // The item's indentation is the column of the `-` that introduces it.
+    const lineStart = text.lastIndexOf("\n", range[0] - 1) + 1;
+    const dash = text.indexOf("-", lineStart);
+    if (dash < 0 || dash > range[0]) return undefined;
+    const indent = " ".repeat(dash - lineStart);
+    // range[1] is just past the last item's final line end, so the insert lands between that item
+    // and whatever follows (blank lines, trailing comments) without touching either.
+    return spliceAt(text, range[1], `${blockItem(caseSpec, indent, eol)}${eol}`, eol);
+  }
+
+  // No `cases` key: add the block at the end of `spec`, indented like spec's other keys.
+  if (seq === undefined || seq === null) {
+    const specRange = (spec as NodeRange)?.range;
+    const keyRange = (spec.items[0]?.key as NodeRange)?.range;
+    if (!specRange || !keyRange) return undefined;
+    const keyLineStart = text.lastIndexOf("\n", keyRange[0] - 1) + 1;
+    const indent = text.slice(keyLineStart, keyRange[0]);
+    // Bail on a tab-indented or inline mapping rather than guess its layout.
+    if (indent.length === 0 || /[^ ]/.test(indent)) return undefined;
+    const block = `${indent}cases:${eol}${blockItem(caseSpec, `${indent}  `, eol)}${eol}`;
+    return spliceAt(text, specRange[1], block, eol);
+  }
+  return undefined;
 }
 
 function mayMutateBenchmarks(c: Context<ServerEnv>, replica: boolean): Response | undefined {

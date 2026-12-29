@@ -496,6 +496,69 @@ spec:
     expectSingleInsertion(original, text);
   });
 
+  // #507 review: the schema also allows a flow sequence and an absent `cases` key. Those shapes
+  // must preserve untouched text too, not fall back to re-serializing the whole document.
+  it.each([
+    {
+      shape: "a flow sequence",
+      name: "flowy",
+      cases: "  cases: [{ id: first, title: First, expected_gates: { unit_tests: pass } }]",
+    },
+    // `cases: []` is not covered: the schema sets minItems 1, so such a file never loads.
+    { shape: "no cases key", name: "flowy", cases: undefined },
+  ])("preserves untouched text when the suite has $shape", async ({ name, cases }) => {
+    const dir = mkdtempSync(join(tmpdir(), "sf-bench-shape-"));
+    temps.push(dir);
+    const suitePath = join(dir, ".factory", "benchmarks", `${name}.yaml`);
+    mkdirSync(join(dir, ".factory", "benchmarks"), { recursive: true });
+    const original = [
+      "# keep this schema line",
+      `apiVersion: ${API_VERSION}`,
+      "kind: BenchmarkSuite",
+      "metadata:",
+      `  name: ${name}`,
+      "spec:",
+      "  workflow: dev.issue-to-pr",
+      "  variants:",
+      "    - id: baseline",
+      "      baseline: true",
+      "      model: anthropic/claude-sonnet-4-5",
+      ...(cases ? [cases] : []),
+      "",
+      "",
+      "# trailing note kept after two blank lines",
+      "",
+    ].join("\r\n");
+    writeFileSync(suitePath, original, "utf8");
+    const server = createApp({
+      source: memorySource(),
+      version: "0.2.0",
+      me: LOCAL_OWNER,
+      port: () => 43110,
+      benchmarks: { factoryDir: dir },
+    });
+
+    const res = await server.fetch(
+      new Request(`${ORIGIN}/api/v0/benchmarks/${name}/cases`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          id: "added",
+          title: "Added",
+          expectedGates: { unit_tests: "pass" },
+        }),
+      }),
+    );
+    expect(res.status).toBe(201);
+    const text = readFileSync(suitePath, "utf8");
+    expect(text).toContain("added");
+    // CRLF, both blank lines and the trailing note survive, and nothing else moved.
+    expect(text).toContain("# keep this schema line");
+    expect(text).toContain("\r\n\r\n\r\n# trailing note kept after two blank lines");
+    expect(text.split("\n").length - 1).toBe(text.split("\r\n").length - 1);
+    expectSingleInsertion(original, text);
+  });
+
   // #501: adding a case past the schema's 200-case cap is refused, and the file is untouched.
   it("refuses a case that would make the suite exceed the 200-case cap", async () => {
     const dir = mkdtempSync(join(tmpdir(), "sf-bench-cap-"));
