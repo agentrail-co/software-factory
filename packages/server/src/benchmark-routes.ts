@@ -27,7 +27,7 @@ import {
 } from "@agentrail/evals";
 import type { TeamPolicyView } from "@agentrail/workflow";
 import type { Context, Hono } from "hono";
-import { isSeq, parseDocument, parse as parseYaml } from "yaml";
+import { isSeq, parseDocument, parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import type { error as errorFn, jsonBody as jsonBodyFn } from "./app.ts";
 import { prepareBenchmarkExecutor } from "./benchmark-executor.ts";
 import { isRecord } from "./requests.ts";
@@ -65,6 +65,40 @@ function resolveFactoryRoot(factoryDir: string | undefined): string | undefined 
     : existsSync(join(abs, ".factory"))
       ? join(abs, ".factory")
       : abs;
+}
+
+/**
+ * Appends one case to a suite's `spec.cases` block sequence by splicing the text, so every byte
+ * outside the inserted item survives exactly: repeated blank lines, CRLF line ends, trailing
+ * lines and flow-mapping spacing that re-serializing the whole document would normalise away.
+ * Returns undefined when the file's shape is not a non-empty block sequence, so the caller can
+ * fall back to editing the parsed document (#501).
+ */
+function spliceCaseIntoText(text: string, caseSpec: unknown): string | undefined {
+  const doc = parseDocument(text);
+  if (doc.errors.length) return undefined;
+  const seq = doc.getIn(["spec", "cases"], true);
+  if (!isSeq(seq) || seq.flow === true || seq.items.length === 0) return undefined;
+  const range = (
+    seq.items[seq.items.length - 1] as { range?: [number, number, number] } | undefined
+  )?.range;
+  if (!range) return undefined;
+  // The item's indentation is the column of the `-` that introduces it.
+  const lineStart = text.lastIndexOf("\n", range[0] - 1) + 1;
+  const dash = text.indexOf("-", lineStart);
+  if (dash < 0 || dash > range[0]) return undefined;
+  const indent = " ".repeat(dash - lineStart);
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const item = stringifyYaml(caseSpec, { lineWidth: 0 })
+    .replace(/\r?\n$/, "")
+    .split("\n")
+    .map((line, i) => (i === 0 ? `${indent}- ${line}` : `${indent}  ${line}`))
+    .join(eol);
+  // range[1] is just past the last item's final line end, so the insert lands between that item
+  // and whatever follows (blank lines, trailing comments) without touching either.
+  const at = range[1];
+  const lead = at > 0 && text[at - 1] !== "\n" ? eol : "";
+  return `${text.slice(0, at)}${lead}${item}${eol}${text.slice(at)}`;
 }
 
 function mayMutateBenchmarks(c: Context<ServerEnv>, replica: boolean): Response | undefined {
@@ -248,32 +282,50 @@ export function benchmarkRoutes(
     if (!added.ok) return error(c, 409, added.error);
 
     // Refuse a case that would make the suite invalid (e.g. exceeding the schema's 200-case cap)
-    // rather than writing a suite the loader then skips, making it vanish from the Benchmarks
+    // rather than storing a suite the loader then skips, making it vanish from the Benchmarks
     // screen. Nothing is written when this fails.
-    const revalidated = validate("BenchmarkSuite", added.suite);
-    if (!revalidated.ok) {
-      const first = revalidated.errors[0];
+    const rejected = (errors: readonly { pointer: string; message: string }[]): Response => {
+      const first = errors[0];
       const detail = first ? `${first.pointer} ${first.message}` : "schema validation failed";
       return error(c, 409, `benchmark case rejected: ${detail}`);
-    }
+    };
 
     if (entry.filePath) {
       // Edit the existing file in place so comments, blank lines, the `# yaml-language-server`
-      // schema line and commented-out variants survive — the same approach `editDocument` in
-      // mcp-setup-routes.ts uses for factory.yaml and profiles. A full rewrite from the parsed
-      // object would silently delete everything that isn't data (#501).
-      const doc = parseDocument(readFileSync(entry.filePath, "utf8"));
-      if (doc.errors.length) {
-        return error(c, 422, `benchmark suite is not valid YAML: ${doc.errors[0]?.message}`);
+      // schema line and commented-out variants survive — a full rewrite from the parsed object
+      // would silently delete everything that isn't data (#501).
+      const originalText = readFileSync(entry.filePath, "utf8");
+      let nextText = spliceCaseIntoText(originalText, added.caseSpec);
+      if (nextText === undefined) {
+        // Not a block sequence (no cases yet, or a flow sequence): edit the parsed document, the
+        // way `editDocument` in mcp-setup-routes.ts does for factory.yaml and the profiles.
+        const doc = parseDocument(originalText);
+        if (doc.errors.length) {
+          return error(c, 422, `benchmark suite is not valid YAML: ${doc.errors[0]?.message}`);
+        }
+        const cases = doc.getIn(["spec", "cases"]);
+        if (isSeq(cases)) cases.add(doc.createNode(added.caseSpec));
+        else doc.setIn(["spec", "cases"], doc.createNode([added.caseSpec]));
+        nextText = doc.toString({ lineWidth: 0 });
       }
-      const caseNode = doc.createNode(added.caseSpec);
-      const cases = doc.getIn(["spec", "cases"]);
-      if (isSeq(cases)) cases.add(caseNode);
-      else doc.setIn(["spec", "cases"], doc.createNode([added.caseSpec]));
-      writeFileSync(entry.filePath, doc.toString({ lineWidth: 0 }), "utf8");
-    } else {
-      memorySuites.set(name, added.suite);
+      // Validate the document that will actually be written, not the snapshot this request read:
+      // a concurrent add may have filled the suite since, and appending to the file on disk would
+      // otherwise store one case past the cap and report success.
+      let onDisk: unknown;
+      try {
+        onDisk = parseYaml(nextText);
+      } catch {
+        return error(c, 422, "benchmark suite would not be valid YAML after adding the case");
+      }
+      const written = validate("BenchmarkSuite", onDisk);
+      if (!written.ok) return rejected(written.errors);
+      writeFileSync(entry.filePath, nextText, "utf8");
+      return c.json(toDetail(written.value), 201);
     }
+
+    const stored = validate("BenchmarkSuite", added.suite);
+    if (!stored.ok) return rejected(stored.errors);
+    memorySuites.set(name, added.suite);
     return c.json(toDetail(added.suite), 201);
   });
 }

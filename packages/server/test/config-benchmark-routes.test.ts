@@ -117,6 +117,20 @@ spec:
   return dir;
 }
 
+/**
+ * Asserts `next` is `original` with exactly one contiguous block inserted: the bytes before the
+ * insertion and the bytes after it are identical to the original's. Any reformatting of untouched
+ * text (collapsed blank lines, CRLF rewritten to LF, a dropped trailing line) fails this.
+ */
+function expectSingleInsertion(original: string, next: string): void {
+  expect(next.length).toBeGreaterThan(original.length);
+  const added = next.length - original.length;
+  let at = 0;
+  while (at < original.length && next[at] === original[at]) at++;
+  expect(next.slice(0, at)).toBe(original.slice(0, at));
+  expect(next.slice(at + added)).toBe(original.slice(at));
+}
+
 const ORIGIN = "http://127.0.0.1:43110";
 const headers = {
   host: "127.0.0.1:43110",
@@ -386,6 +400,9 @@ spec:
     - id: token-expiry
       title: Fix token expiry edge case
       expected_gates: { unit_tests: pass }
+
+
+# Keep two blank lines above and this trailing note.
 `;
     writeFileSync(suitePath, original, "utf8");
     const server = createApp({
@@ -420,6 +437,63 @@ spec:
     // The new case was appended, and the original one kept.
     expect(text).toContain("id: token-expiry");
     expect(text).toContain("id: retry-dedupe");
+    // Stronger than substrings: the result is the original with exactly one contiguous block
+    // inserted, so every untouched byte — including the two blank lines and the trailing note —
+    // is identical. A document re-serialize would collapse those instead.
+    expectSingleInsertion(original, text);
+    expect(text).toContain("\n\n\n# Keep two blank lines above and this trailing note.\n");
+  });
+
+  // #501: the same edit on a CRLF file keeps CRLF, rather than rewriting the file as LF.
+  it("keeps CRLF line endings when adding a benchmark case", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sf-bench-crlf-"));
+    temps.push(dir);
+    const suitePath = join(dir, ".factory", "benchmarks", "crlf.yaml");
+    mkdirSync(join(dir, ".factory", "benchmarks"), { recursive: true });
+    const original = [
+      "# windows checkout",
+      `apiVersion: ${API_VERSION}`,
+      "kind: BenchmarkSuite",
+      "metadata:",
+      "  name: crlf",
+      "spec:",
+      "  workflow: dev.issue-to-pr",
+      "  variants:",
+      "    - id: baseline",
+      "      baseline: true",
+      "      model: anthropic/claude-sonnet-4-5",
+      "  cases:",
+      "    - id: first",
+      "      title: First",
+      "      expected_gates: { unit_tests: pass }",
+      "",
+    ].join("\r\n");
+    writeFileSync(suitePath, original, "utf8");
+    const server = createApp({
+      source: memorySource(),
+      version: "0.2.0",
+      me: LOCAL_OWNER,
+      port: () => 43110,
+      benchmarks: { factoryDir: dir },
+    });
+
+    const res = await server.fetch(
+      new Request(`${ORIGIN}/api/v0/benchmarks/crlf/cases`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          id: "second",
+          title: "Second",
+          expectedGates: { unit_tests: "pass" },
+        }),
+      }),
+    );
+    expect(res.status).toBe(201);
+    const text = readFileSync(suitePath, "utf8");
+    expect(text).toContain("\r\n    - id: second\r\n");
+    // No stray LF-only line ends were introduced anywhere.
+    expect(text.split("\n").length - 1).toBe(text.split("\r\n").length - 1);
+    expectSingleInsertion(original, text);
   });
 
   // #501: adding a case past the schema's 200-case cap is refused, and the file is untouched.
