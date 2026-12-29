@@ -3,6 +3,7 @@
  * Zero React/DOM imports so unit tests run identically under Node 24 Vitest and Bun.
  */
 import type { ConfigFileCategory, ConfigTreeEntry } from "@agentrail/contracts";
+import { parse as parseYaml } from "yaml";
 
 export interface RouterRuleDraft {
   id: string;
@@ -164,6 +165,80 @@ export function serializeRouterDraft(draft: RouterFormDraft): string {
     }
   }
   return `${lines.join("\n")}\n`;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+function asString(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+/**
+ * Parses a ModelRouter YAML document into a form draft, so the Router Form tab shows the router
+ * that's actually open instead of a stock template. Returns null when the text is not a ModelRouter
+ * (or not valid YAML), so the caller can leave the current draft alone (#503).
+ */
+export function parseRouterDraft(text: string): RouterFormDraft | null {
+  let doc: unknown;
+  try {
+    doc = parseYaml(text);
+  } catch {
+    return null;
+  }
+  const root = asRecord(doc);
+  if (root.kind !== "ModelRouter") return null;
+  const metadata = asRecord(root.metadata);
+  const spec = asRecord(root.spec);
+  const def = asRecord(spec.default);
+  const classifier = asRecord(spec.classifier);
+  const base = defaultRouterDraft(asString(metadata.name) || "custom-router");
+
+  const fallbacks = Array.isArray(spec.fallbacks)
+    ? spec.fallbacks.map((f) => {
+        const fb = asRecord(f);
+        return { model: asString(fb.model), harness: asString(fb.harness) };
+      })
+    : [];
+  const rules = Array.isArray(spec.rules)
+    ? spec.rules.map((r, i) => {
+        const rule = asRecord(r);
+        const target = asRecord(rule.target);
+        return {
+          id: asString(rule.id) || `rule_${i + 1}`,
+          description: asString(rule.description),
+          when: asString(rule.when),
+          model: asString(target.model),
+          harness: asString(target.harness),
+        };
+      })
+    : [];
+  const classifierRoutes = Array.isArray(classifier.routes)
+    ? classifier.routes.map((route) => {
+        const rt = asRecord(route);
+        const target = asRecord(rt.target);
+        return {
+          label: asString(rt.label),
+          model: asString(target.model),
+          harness: asString(target.harness),
+        };
+      })
+    : [];
+
+  return {
+    name: asString(metadata.name) || "custom-router",
+    description: asString(metadata.description),
+    strategy: spec.strategy === "classifier" ? "classifier" : "rules",
+    defaultModel: asString(def.model) || base.defaultModel,
+    defaultHarness: asString(def.harness),
+    fallbacks,
+    rules,
+    classifierModel: asString(classifier.model) || base.classifierModel,
+    classifierPrompt: asString(classifier.prompt) || base.classifierPrompt,
+    classifierRoutes: classifierRoutes.length > 0 ? classifierRoutes : base.classifierRoutes,
+  };
 }
 
 export function newAgentTemplate(name = "reviewer", router?: string): string {

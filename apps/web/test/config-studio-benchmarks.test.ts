@@ -10,6 +10,7 @@ import {
   buildPromoteConfigPatch,
   defaultRouterDraft,
   groupConfigTree,
+  parseRouterDraft,
   serializeRouterDraft,
 } from "../src/model/config-studio.ts";
 
@@ -30,6 +31,46 @@ describe("Config Studio pure model & fixture client", () => {
     });
     expect(promoted.path).toBe("routers/promoted-opus.yaml");
     expect(promoted.content).toContain("anthropic/claude-opus-4-5");
+  });
+
+  // #503: the Router Form must reflect the router that's open, not a stock template.
+  it("parses an open ModelRouter into the form draft", () => {
+    const open = `# Owned by the platform team.
+apiVersion: factory/v1beta1
+kind: ModelRouter
+metadata:
+  name: coding-tier
+spec:
+  strategy: rules
+  default:
+    model: anthropic/claude-haiku-4-5
+  rules:
+    - id: auth_paths
+      description: Auth changes always get the strongest model
+      when: "work.labels.exists(l, l == 'auth')"
+      target: { model: anthropic/claude-opus-4-5, harness: claude-code }
+`;
+    const draft = parseRouterDraft(open);
+    expect(draft).not.toBeNull();
+    if (!draft) return;
+    // The form shows this router's values, not defaultRouterDraft's template.
+    expect(draft.name).toBe("coding-tier");
+    expect(draft.defaultModel).toBe("anthropic/claude-haiku-4-5");
+    expect(draft.rules).toHaveLength(1);
+    expect(draft.rules[0]).toMatchObject({
+      id: "auth_paths",
+      when: "work.labels.exists(l, l == 'auth')",
+      model: "anthropic/claude-opus-4-5",
+      harness: "claude-code",
+    });
+    // Re-serializing keeps this router's own rule rather than the template's.
+    const yaml = serializeRouterDraft(draft);
+    expect(yaml).toContain("id: auth_paths");
+    expect(yaml).toContain("anthropic/claude-haiku-4-5");
+    expect(yaml).not.toContain("escalate_high_or_retry");
+    // A non-router file leaves the current draft alone.
+    expect(parseRouterDraft("kind: BenchmarkSuite\nmetadata:\n  name: x\n")).toBeNull();
+    expect(parseRouterDraft(":::not yaml:::\n  - [")).toBeNull();
   });
 
   it("supports tree grouping, validation, filter/router simulation, atomic apply, and PR proposal", async () => {

@@ -29,6 +29,7 @@ import {
   groupConfigTree,
   newAgentTemplate,
   newBenchmarkTemplate,
+  parseRouterDraft,
   type RouterFormDraft,
   serializeRouterDraft,
 } from "../model/config-studio.ts";
@@ -290,6 +291,10 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
     }
     setActivePath(res.value.path);
     setContent(res.value.content);
+    // Seed the Router Form from the router actually being opened, so the form shows that router
+    // instead of the stock template it was initialised with. A non-router file leaves it alone.
+    const openedDraft = parseRouterDraft(res.value.content);
+    if (openedDraft) setRouterDraft(openedDraft);
     setDirty(false);
     setValidation(null);
     setSaveResult(null);
@@ -497,7 +502,13 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
 
   function syncRouterDraft(next: RouterFormDraft) {
     setRouterDraft(next);
-    setActivePath(`routers/${next.name.trim() || "custom-router"}.yaml`);
+    // Keep editing the file that's open. Only a brand-new router (one not yet in the tree) follows
+    // the name field as it is typed; editing an existing router must never silently retarget — and
+    // overwrite — a different file such as routers/coding-tier.yaml (#503).
+    const editingExisting = (tree?.entries ?? []).some((e) => e.path === activePath);
+    if (!editingExisting) {
+      setActivePath(`routers/${next.name.trim() || "custom-router"}.yaml`);
+    }
     setContent(serializeRouterDraft(next));
     setDirty(true);
   }
