@@ -306,6 +306,90 @@ spec:
     expect(report.recommendations.bestQuality).not.toBeNull();
   });
 
+  describe("adding a case to a suite file", () => {
+    async function addCase(suite: string) {
+      const dir = makeWorkspace();
+      const file = join(dir, ".factory", "benchmarks", "notes.yaml");
+      writeFileSync(file, suite);
+      const server = createApp({
+        source: memorySource(),
+        version: "0.2.0",
+        me: LOCAL_OWNER,
+        port: () => 43110,
+        benchmarks: { factoryDir: dir },
+      });
+      const res = await server.fetch(
+        new Request(`${ORIGIN}/api/v0/benchmarks/notes/cases`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            title: "Fix webhook retry dedupe",
+            sourceRunId: "r_555",
+            expectedGates: { unit_tests: "pass" },
+          }),
+        }),
+      );
+      const list = await server.fetch(
+        new Request(`${ORIGIN}${API_ROUTES.benchmarks}`, { headers }),
+      );
+      const { suites } = (await list.json()) as BenchmarkListResponse;
+      return { res, text: readFileSync(file, "utf8"), names: suites.map((s) => s.name) };
+    }
+    const head = `# yaml-language-server: $schema=../.schemas/benchmark-suite.schema.json
+# Owned by the platform team.
+apiVersion: factory/v1beta1
+kind: BenchmarkSuite
+metadata: { name: notes }
+spec:
+  workflow: dev.issue-to-pr
+  repetitions: 3 # 5 costs about $40 a run
+
+  variants:
+    - id: sonnet
+      model: anthropic/claude-sonnet-4-5
+    # - id: mini
+    #   model: openai/gpt-4.1-mini
+`;
+    const added = `    - id: fix-webhook-retry-dedupe
+      title: Fix webhook retry dedupe
+      source_run_id: r_555
+      split: test
+      expected_gates:
+        unit_tests: pass
+`;
+
+    it("keeps the file's comments, blank lines and style", async () => {
+      const suite = `${head}  cases:
+    # Regression for the November outage.
+    - id: token-expiry
+      title: Fix token expiry
+      expected_gates: { unit_tests: pass }
+`;
+      const { res, text } = await addCase(suite);
+      expect(res.status).toBe(201);
+      expect(text).toBe(suite + added);
+    });
+
+    it("starts the list in a suite without cases", async () => {
+      const { res, text } = await addCase(head);
+      expect(res.status).toBe(201);
+      expect(text).toBe(`${head}  cases:\n${added}`);
+    });
+
+    it("refuses a case that would stop the suite from loading, and leaves the file alone", async () => {
+      const cases = Array.from(
+        { length: 200 },
+        (_, i) =>
+          `    - { id: case-${i}, title: Case ${i}, expected_gates: { unit_tests: pass } }\n`,
+      );
+      const suite = `${head}  cases:\n${cases.join("")}`;
+      const { res, text, names } = await addCase(suite);
+      expect(res.status).toBe(409);
+      expect(text).toBe(suite);
+      expect(names).toContain("notes");
+    });
+  });
+
   it("returns 404 (not 405) when optional studio/benchmark/resource routes are omitted, and 200 when mounted empty", async () => {
     const bare = createApp({
       source: memorySource([]),
