@@ -538,6 +538,17 @@ spec:
         "    - { id: first, title: First, expected_gates: { u: pass } } # the original case",
       ),
     },
+    {
+      // The dash is not on the line holding the item's first key here.
+      shape: "a bare dash on its own line",
+      specLines: blockSpec(
+        "  cases:",
+        "    -",
+        "      id: first",
+        "      title: First - with a hyphen in it",
+        "      expected_gates: { u: pass }",
+      ),
+    },
     // `cases: []` is not covered: the schema sets minItems 1, so such a file never loads.
     { shape: "no cases key", specLines: blockSpec() },
     {
@@ -641,6 +652,56 @@ ${cases}
     expect(res.status).toBe(409);
     // The file is byte-for-byte unchanged: no over-cap suite was written.
     expect(readFileSync(suitePath, "utf8")).toBe(original);
+  });
+
+  // #507 review: a `cases` key written as an alias is invisible to `doc.getIn`, so the document
+  // edit used to add a second, literal `cases` holding only the new case. That validates and
+  // returns 201 while dropping every case the suite already had. The write is now held to the
+  // same data check as the splice, and re-serializing the appended suite is the last resort.
+  it("keeps existing cases when the suite's cases key is an alias", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sf-bench-alias-"));
+    temps.push(dir);
+    const suitePath = join(dir, ".factory", "benchmarks", "aliased.yaml");
+    mkdirSync(join(dir, ".factory", "benchmarks"), { recursive: true });
+    writeFileSync(
+      suitePath,
+      [
+        `apiVersion: ${API_VERSION}`,
+        "kind: BenchmarkSuite",
+        "metadata: { name: aliased, description: &key cases }",
+        "spec:",
+        "  workflow: dev.issue-to-pr",
+        "  variants: [{ id: baseline, baseline: true }]",
+        "  *key : [{ id: first, title: First, expected_gates: { u: pass } }]",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const server = createApp({
+      source: memorySource(),
+      version: "0.2.0",
+      me: LOCAL_OWNER,
+      port: () => 43110,
+      benchmarks: { factoryDir: dir },
+    });
+
+    const res = await server.fetch(
+      new Request(`${ORIGIN}/api/v0/benchmarks/aliased/cases`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          id: "added",
+          title: "Added",
+          expectedGates: { unit_tests: "pass" },
+        }),
+      }),
+    );
+    expect(res.status).toBe(201);
+    const written = parseYaml(readFileSync(suitePath, "utf8")) as {
+      spec: { cases: { id: string }[] };
+    };
+    // Both cases survive. Before the fix this was ["added"] alone.
+    expect(written.spec.cases.map((x) => x.id)).toEqual(["first", "added"]);
   });
 
   // #507 review: the suite used to be read before the request body was awaited, so two overlapping

@@ -160,11 +160,13 @@ function spliceCandidate(text: string, caseSpec: unknown): string | undefined {
   if (isSeq(seq) && seq.items.length > 0) {
     const range = (seq.items[seq.items.length - 1] as NodeRange)?.range;
     if (!range) return undefined;
-    // The item's indentation is the column of the `-` that introduces it.
-    const lineStart = text.lastIndexOf("\n", range[0] - 1) + 1;
-    const dash = text.indexOf("-", lineStart);
-    if (dash < 0 || dash > range[0]) return undefined;
-    const indent = " ".repeat(dash - lineStart);
+    // The item's indentation is the column of the `-` that introduces it. That dash is not always
+    // on the line holding the item's first key: `-` may sit alone on the line above it. Take the
+    // last dash that starts a line before the item, so both spellings give the same indent, and a
+    // hyphen inside a title cannot be mistaken for one.
+    const dashes = [...text.slice(0, range[0]).matchAll(/^( *)-/gm)];
+    const indent = dashes[dashes.length - 1]?.[1];
+    if (indent === undefined) return undefined;
     // An inline item can carry a trailing comment (`- {id: a} # note`), so step past the rest of
     // the line; the insert then lands between that item and whatever follows (blank lines,
     // trailing comments) without touching either.
@@ -399,7 +401,7 @@ export function benchmarkRoutes(
       if (nextText === undefined) {
         // A layout the splice does not cover, or one where it did not reproduce the data exactly:
         // edit the parsed document, the way `editDocument` in mcp-setup-routes.ts does for
-        // factory.yaml and the profiles. Formatting may be normalised, but the data is correct.
+        // factory.yaml and the profiles. Spacing may be normalised, but comments survive.
         const doc = parseDocument(originalText);
         if (doc.errors.length) {
           return error(c, 422, `benchmark suite is not valid YAML: ${doc.errors[0]?.message}`);
@@ -407,7 +409,15 @@ export function benchmarkRoutes(
         const cases = doc.getIn(["spec", "cases"]);
         if (isSeq(cases)) cases.add(doc.createNode(added.caseSpec));
         else doc.setIn(["spec", "cases"], doc.createNode([added.caseSpec]));
-        nextText = doc.toString({ lineWidth: 0 });
+        const edited = doc.toString({ lineWidth: 0 });
+        // Hold the document edit to the same standard as the splice. `getIn` misses a `cases` key
+        // written as an alias (`*key : [...]`), and `setIn` then adds a second, literal `cases`
+        // holding only the new case, which drops every existing case while still validating.
+        // Re-serializing the appended suite cannot lose data, so it is the last resort: comments
+        // go, which is what this route did before #501, but the cases are right.
+        nextText = sameDataPlusCase(originalText, edited, added.caseSpec)
+          ? edited
+          : stringifyYaml(added.suite, { lineWidth: 0 });
       }
       // Validate the document that will actually be written rather than the appended object, so a
       // splice that produced valid YAML but an invalid suite (one case past the schema's cap, say)
