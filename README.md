@@ -10,7 +10,7 @@
 
 Zero install: the button opens a live demo run in your browser. [Quickstart in 3 steps](#quickstart-3-steps), [install the CLI](#install), or [download for macOS](#install).
 
-[**Download for macOS (.dmg, app v0.2.1)**](https://github.com/agentrail-co/software-factory/releases/download/v0.2.1/Agentrail-Factory-0.2.1-arm64.dmg) · [All releases](https://github.com/agentrail-co/software-factory/releases) · [**Join Discord**](https://discord.gg/8jQhK2pZE) · [**Good first issues**](https://github.com/agentrail-co/software-factory/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) · [Contributor roadmap](docs/roadmap.md)
+[**Download for macOS (.dmg, app v0.5.0)**](https://github.com/agentrail-co/software-factory/releases/download/v0.5.0/Agentrail-Factory-0.5.0-arm64.dmg) · [All releases](https://github.com/agentrail-co/software-factory/releases) · [**Join Discord**](https://discord.gg/8jQhK2pZE) · [**Good first issues**](https://github.com/agentrail-co/software-factory/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) · [Contributor roadmap](docs/roadmap.md)
 
 Built by [AgentRail](https://agentrail.co/?utm_source=github&utm_medium=readme&utm_campaign=software-factory) (macOS app, iOS app, `factory` CLI, web app, and self-hosted server). One open-source codebase runs locally with SQLite, across a team over Tailscale/Headscale, or self-hosted with Postgres RLS.
 
@@ -151,8 +151,8 @@ To browse the local web UI (Approval Inbox, Runs, Gate Evidence, Config Studio),
 | --- | --- |
 | CLI — macOS & Linux | `curl -fsSL https://get.agentrail.co \| sh` |
 | CLI — Windows (PowerShell) | `irm https://get.agentrail.co/install.ps1 \| iex` |
-| CLI — npm (Node 18+, currently `0.2.1`) | `npm i -g agentrail-factory` (or `npx agentrail-factory@0.2.1 up --demo`) |
-| macOS Desktop App (Apple Silicon, macOS 14+, app `v0.2.1`) | [**Agentrail-Factory-0.2.1-arm64.dmg**](https://github.com/agentrail-co/software-factory/releases/download/v0.2.1/Agentrail-Factory-0.2.1-arm64.dmg) ([SHA-256](https://github.com/agentrail-co/software-factory/releases/download/v0.2.1/Agentrail-Factory-0.2.1-arm64.dmg.sha256)) |
+| CLI — npm (Node 18+, currently `0.5.0`) | `npm i -g agentrail-factory` (or `npx agentrail-factory@0.5.0 up --demo`) |
+| macOS Desktop App (Apple Silicon, macOS 14+, app `v0.5.0`) | [**Agentrail-Factory-0.5.0-arm64.dmg**](https://github.com/agentrail-co/software-factory/releases/download/v0.5.0/Agentrail-Factory-0.5.0-arm64.dmg) ([SHA-256](https://github.com/agentrail-co/software-factory/releases/download/v0.5.0/Agentrail-Factory-0.5.0-arm64.dmg.sha256)) |
 | iOS App (TestFlight) | Ping us in the [**AgentRail Discord**](https://discord.gg/8jQhK2pZE) for a TestFlight invite |
 | Release archives | [GitHub Releases](https://github.com/agentrail-co/software-factory/releases) with `SHA256SUMS` ([verify](docs/release.md#verify-downloaded-archives)) |
 
@@ -163,12 +163,12 @@ Run `factory doctor` in your repository to check prerequisites, and `factory com
 
 #### macOS (Apple Silicon, macOS 14+)
 
-1. Download the signed, Apple-notarized installer: [**Agentrail-Factory-0.2.1-arm64.dmg**](https://github.com/agentrail-co/software-factory/releases/download/v0.2.1/Agentrail-Factory-0.2.1-arm64.dmg) (optional checksum file: [Agentrail-Factory-0.2.1-arm64.dmg.sha256](https://github.com/agentrail-co/software-factory/releases/download/v0.2.1/Agentrail-Factory-0.2.1-arm64.dmg.sha256)).
+1. Download the signed, Apple-notarized installer: [**Agentrail-Factory-0.5.0-arm64.dmg**](https://github.com/agentrail-co/software-factory/releases/download/v0.5.0/Agentrail-Factory-0.5.0-arm64.dmg) (optional checksum file: [Agentrail-Factory-0.5.0-arm64.dmg.sha256](https://github.com/agentrail-co/software-factory/releases/download/v0.5.0/Agentrail-Factory-0.5.0-arm64.dmg.sha256)).
 2. *(Optional)* Verify the download checksum:
    ```sh
-   shasum -a 256 -c Agentrail-Factory-0.2.1-arm64.dmg.sha256
+   shasum -a 256 -c Agentrail-Factory-0.5.0-arm64.dmg.sha256
    ```
-3. Open `Agentrail-Factory-0.2.1-arm64.dmg`, drag **Agentrail Factory** into `/Applications`, and launch it from Applications or Spotlight.
+3. Open `Agentrail-Factory-0.5.0-arm64.dmg`, drag **Agentrail Factory** into `/Applications`, and launch it from Applications or Spotlight.
 
 The desktop app bundles the `factory` engine, the `factoryd` workspace daemon (persistent terminals, worktrees, and Session Vault), and the full web workspace UI. It runs locally out of the box and can also connect to a team coordinator or hosted server from the menu-bar popover (`Option+Space`). See [apps/mac](apps/mac/README.md) for building from source.
 
@@ -267,7 +267,7 @@ Coming from Symphony, Attractor, or custom agent loops? Read [Moving from Sympho
 - **Solo, issue to merged PR:** follow the [Solo Quickstart](docs/quickstart.md) (`factory init`, Docker runner & egress gateway, `factory github-app create --preset 1b`, and `factory up --agents`).
 - **Team mode:** coordinator + peer workers over Tailscale/Headscale, team directory, CODEOWNERS & separation-of-duties approvals, Slack/Linear/Sentry/PagerDuty intake, team context records, and read-only replicas. See [Team Quickstart](docs/team-quickstart.md).
 - **Self-hosted:** run `apps/hosted` locally or deploy with the Render Blueprint (note: boots with the simulated executor unless you wire a pool driver). See [Deploy on Render](docs/deploy-render.md).
-- **Mac app:** multi-window desktop workspace + menu-bar presence for a local engine, team coordinator, or hosted server. [Download the signed macOS `.dmg`](https://github.com/agentrail-co/software-factory/releases/download/v0.2.1/Agentrail-Factory-0.2.1-arm64.dmg) or see [apps/mac](apps/mac/README.md).
+- **Mac app:** multi-window desktop workspace + menu-bar presence for a local engine, team coordinator, or hosted server. [Download the signed macOS `.dmg`](https://github.com/agentrail-co/software-factory/releases/download/v0.5.0/Agentrail-Factory-0.5.0-arm64.dmg) or see [apps/mac](apps/mac/README.md).
 - **iOS app:** native approvals, inline diff comments, runs, insights, and widgets — ping us in the [AgentRail Discord](https://discord.gg/8jQhK2pZE) for a TestFlight invite.
 
 ---

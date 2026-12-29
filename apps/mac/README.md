@@ -101,13 +101,7 @@ The Mac app connects directly to a hosted Software Factory instance (`apps/hoste
 
 ## Installing from a Release DMG
 
-Until the Mac app is signed and notarized with an Apple Developer ID, prebuilt DMGs are **ad-hoc signed** and **Apple Silicon (`arm64`) only**. After downloading from GitHub Releases, clear macOS's quarantine flag before opening:
-
-```sh
-xattr -d com.apple.quarantine "Agentrail Factory.dmg"
-# or after dragging the app to /Applications:
-xattr -dr com.apple.quarantine "/Applications/Agentrail Factory.app"
-```
+Prebuilt DMGs on GitHub Releases are signed with a Developer ID, notarized by Apple, and **Apple Silicon (`arm64`) only**. Open the DMG, drag **Agentrail Factory** into `/Applications`, and launch it. An ad-hoc build you make yourself runs only on the Mac that built it.
 
 ## Team connections
 
