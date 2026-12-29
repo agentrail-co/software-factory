@@ -9,6 +9,7 @@ import {
 import {
   buildPromoteConfigPatch,
   defaultRouterDraft,
+  freeRouterName,
   groupConfigTree,
   parseRouterDraft,
   serializeRouterDraft,
@@ -110,6 +111,24 @@ spec:
     );
     expect(bare?.classifierTimeout).toBe("5s");
     expect(bare?.classifierMaxTokens).toBe(128);
+  });
+
+  // #503 review: "+ Router" must not start on a path that already exists, or saving would
+  // overwrite that router (atomic) / propose updating it (PR) instead of adding the new one.
+  it("picks a router name that does not collide with an existing file", () => {
+    expect(freeRouterName("tiered-coding", [])).toBe("tiered-coding");
+    expect(freeRouterName("tiered-coding", ["routers/other.yaml"])).toBe("tiered-coding");
+    expect(freeRouterName("tiered-coding", ["routers/tiered-coding.yaml"])).toBe("tiered-coding-2");
+    expect(
+      freeRouterName("tiered-coding", [
+        "routers/tiered-coding.yaml",
+        "routers/tiered-coding-2.yaml",
+      ]),
+    ).toBe("tiered-coding-3");
+    // The suffix only considers router paths, not a same-named file elsewhere.
+    expect(freeRouterName("tiered-coding", ["benchmarks/tiered-coding.yaml"])).toBe(
+      "tiered-coding",
+    );
   });
 
   it("supports tree grouping, validation, filter/router simulation, atomic apply, and PR proposal", async () => {

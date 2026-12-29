@@ -256,6 +256,20 @@ export function parseRouterDraft(text: string): RouterFormDraft | null {
   };
 }
 
+/**
+ * A router name whose `routers/<name>.yaml` does not exist yet, so creating a router never starts
+ * on top of one — an atomic apply would overwrite it, and a PR proposal would ask to update it
+ * rather than add the new router (#503).
+ */
+export function freeRouterName(base: string, takenPaths: readonly string[]): string {
+  const taken = new Set(takenPaths);
+  if (!taken.has(`routers/${base}.yaml`)) return base;
+  for (let n = 2; n < 1000; n++) {
+    if (!taken.has(`routers/${base}-${n}.yaml`)) return `${base}-${n}`;
+  }
+  return base;
+}
+
 export function newAgentTemplate(name = "reviewer", router?: string): string {
   return `---
 name: ${name}

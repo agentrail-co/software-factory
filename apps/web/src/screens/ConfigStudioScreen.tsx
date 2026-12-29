@@ -26,6 +26,7 @@ import { useFactory } from "../data/react.tsx";
 import {
   buildPromoteConfigPatch,
   defaultRouterDraft,
+  freeRouterName,
   groupConfigTree,
   newAgentTemplate,
   newBenchmarkTemplate,
@@ -297,6 +298,7 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
     setActivePath(path);
     setContent(text);
     setDirty(false);
+    setError(null);
     const openedDraft = parseRouterDraft(text);
     if (openedDraft) {
       setRouterDraft(openedDraft);
@@ -331,6 +333,7 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
       return;
     }
     setRouterDraft(draft);
+    setError(null);
     setTab("router-form");
   }
 
@@ -449,6 +452,15 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
 
   async function handleSave() {
     if (!studio || !activePath) return;
+    // A router being created must not land on a file that already exists: an atomic apply would
+    // overwrite that router, and a PR proposal would ask to update it instead of adding this one.
+    // Renaming the draft (or opening the existing file) resolves it (#503 review).
+    if (routerBinding === "new" && (tree?.entries ?? []).some((e) => e.path === activePath)) {
+      setSaveError(
+        `.factory/${activePath} already exists. Rename this router before saving, or open that file to edit it.`,
+      );
+      return;
+    }
     setBusy(true);
     setSaveError(null);
     setSaveResult(null);
@@ -510,7 +522,12 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
 
   function createNewFile(kind: "router" | "agent" | "benchmark") {
     if (kind === "router") {
-      const draft = defaultRouterDraft("tiered-coding");
+      const draft = defaultRouterDraft(
+        freeRouterName(
+          "tiered-coding",
+          (tree?.entries ?? []).map((e) => e.path),
+        ),
+      );
       setRouterDraft(draft);
       setActivePath(`routers/${draft.name}.yaml`);
       setContent(serializeRouterDraft(draft));
@@ -645,6 +662,11 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
               .factory/{activePath || "(select a file)"} {dirty ? "· unsaved" : ""}
             </span>
           </div>
+
+          {/* The fatal EmptyState above only renders before the tree loads, so without this an
+              error raised afterwards — a failed open, or refusing the Builder for invalid YAML —
+              would never reach the user. */}
+          {error && tree && <div className="sf-studio__diag">{error}</div>}
 
           {tab === "code" && (
             <div className="sf-stack">
