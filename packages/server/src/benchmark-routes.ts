@@ -27,7 +27,7 @@ import {
 } from "@agentrail/evals";
 import type { TeamPolicyView } from "@agentrail/workflow";
 import type { Context, Hono } from "hono";
-import { isSeq, parseDocument, parse as parseYaml } from "yaml";
+import { isMap, isSeq, parseDocument, parse as parseYaml } from "yaml";
 import type { error as errorFn, jsonBody as jsonBodyFn } from "./app.ts";
 import { prepareBenchmarkExecutor } from "./benchmark-executor.ts";
 import { isRecord } from "./requests.ts";
@@ -86,12 +86,14 @@ function mayMutateBenchmarks(c: Context<ServerEnv>, replica: boolean): Response 
  * Undefined when the result isn't a valid suite (a full one, say): written, it would stop loading.
  */
 function withAddedCase(text: string, suite: BenchmarkSuite): string | undefined {
-  const path = ["spec", "cases"];
   const all = suite.spec.cases ?? [];
   const doc = parseDocument(text);
-  const cases = doc.getIn(path);
+  const spec = doc.get("spec");
+  const cases = isMap(spec) ? spec.get("cases") : undefined;
   if (isSeq(cases)) cases.add(doc.createNode(all.at(-1)));
-  else doc.setIn(path, doc.createNode(all));
+  else if (isMap(spec)) spec.set("cases", doc.createNode(all));
+  // An alias or a merge key supplies the spec, so there is none here to add to: write it out.
+  else doc.set("spec", doc.createNode(suite.spec));
   const next = doc.toString({ lineWidth: 0 });
   return validate("BenchmarkSuite", parseYaml(next)).ok ? next : undefined;
 }

@@ -376,6 +376,30 @@ spec:
       expect(text).toBe(`${head}  cases:\n${added}`);
     });
 
+    it.each([
+      ["an alias", "&spec", "spec: *spec\n"],
+      ["a merge key", "", ""],
+    ])("adds to a spec supplied by %s", async (_, anchor, spec) => {
+      const { res, text, names } = await addCase(`%YAML 1.1
+---
+# Owned by the platform team.
+apiVersion: factory/v1beta1
+kind: BenchmarkSuite
+metadata: { name: notes }
+<<:
+  spec: ${anchor}
+    workflow: dev.issue-to-pr
+    variants: [{ id: sonnet }]
+    cases:
+      - { id: first, title: First, expected_gates: { unit_tests: pass } }
+${spec}`);
+      expect(res.status).toBe(201);
+      const { cases } = (await res.json()) as BenchmarkDetailResponse;
+      expect(cases.map((c) => c.id)).toEqual(["first", "fix-webhook-retry-dedupe"]);
+      expect(names).toContain("notes");
+      expect(text).toContain("# Owned by the platform team.");
+    });
+
     it("refuses a case that would stop the suite from loading, and leaves the file alone", async () => {
       const cases = Array.from(
         { length: 200 },
