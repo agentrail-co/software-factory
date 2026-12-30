@@ -8,12 +8,22 @@ import { VerifierError } from "./checkout.ts";
 export const GITLEAKS_VERSION = "8.30.1";
 export const GITLEAKS_DOCKER_IMAGE =
   "zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f";
-const executableDigests = new Set([
-  "88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509", // release Linux amd64
+export const GITLEAKS_EXECUTABLE_DIGESTS = {
+  "linux/x64": "88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509",
+  "linux/arm64": "00e91bbe655bd7c47753e8cfe61cb76ea1a5d7e7702fe161ee40102b46b3823b",
+  "darwin/x64": "cee01fea7173f1b779dff188e1c26ecbcb4027d394acc573b23aaf0be260e291",
+  "darwin/arm64": "ba52fb1bfabbcde42f032afad3d6e0b19dff8ed105229a16e7caa338bbc0e84f",
+} as const;
+
+const executableDigests = new Set<string>([
+  ...Object.values(GITLEAKS_EXECUTABLE_DIGESTS),
   "db4d43dd4ab54f047a2d18d210a8d2294e2e5cc26d1e26a299a9675916f5647d", // OCI Linux arm64
   "09d435057df51b800201bc3bbe0820554b1cac3cd98162e9e02b20c8b441b5bd", // OCI Linux amd64
-  "ba52fb1bfabbcde42f032afad3d6e0b19dff8ed105229a16e7caa338bbc0e84f", // release macOS arm64
 ]);
+
+export function isPinnedGitleaksDigest(digest: string) {
+  return executableDigests.has(digest);
+}
 
 const exec = promisify(execFile);
 
@@ -60,7 +70,7 @@ export async function scannerBinary(
   } else {
     throw new VerifierError("Local secret scanning requires a pinned gitleaks executable path");
   }
-  if (!executableDigests.has(createHash("sha256").update(binary).digest("hex"))) {
+  if (!isPinnedGitleaksDigest(createHash("sha256").update(binary).digest("hex"))) {
     throw new VerifierError(`gitleaks must match a pinned ${GITLEAKS_VERSION} executable checksum`);
   }
   return binary;
