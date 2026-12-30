@@ -7,6 +7,7 @@ import {
   attempt,
   type Change,
   put,
+  type Result,
   regular,
   safePath,
   stat,
@@ -50,6 +51,7 @@ function inputs(source: string): string[] {
       return /\.(ya?ml|json)$/i.test(name) ? [path] : [];
     });
 }
+type Definition = ReturnType<typeof definition>;
 function definition(data: unknown) {
   const path = targetDocument(data);
   const version =
@@ -80,9 +82,50 @@ function installed(stage: string) {
   return names;
 }
 
+/**
+ * The file each document goes to, by its key: the one that already declares it, or a new one named
+ * after it. A new version of a workflow gets a file of its own.
+ */
+function destinations(factoryDir: string, entries: ReadonlyMap<string, Definition>) {
+  const existing = installed(factoryDir);
+  const owners = new Map([...existing].map(([key, path]) => [path, key]));
+  const paths = new Map<string, string>();
+  for (const [key, entry] of [...entries].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    let path = existing.get(key) ?? entry.path;
+    if (owners.has(path) && owners.get(path) !== key && entry.version !== undefined)
+      path = entry.path.replace(/\.yaml$/, `.v${entry.version}.yaml`);
+    if (owners.has(path) && owners.get(path) !== key)
+      throw new Error(`Config target collision: ${path}`);
+    paths.set(key, path);
+    owners.set(path, key);
+  }
+  return paths;
+}
+
+/**
+ * The files in `factoryDir` that `applyConfig` would write these documents to, in the same order.
+ * It goes by what a document declares, not by where it comes from, so a caller that has a file in
+ * mind can check that it's the same one.
+ */
+export function configTargets(factoryDir: string, documents: readonly string[]): Result<string[]> {
+  try {
+    const entries = new Map<string, Definition>();
+    const keys = documents.map((text) => {
+      const entry = definition(parse(text));
+      if (entries.has(entry.key)) throw new Error(`Duplicate target: ${entry.key}`);
+      entries.set(entry.key, entry);
+      return entry.key;
+    });
+    const paths = destinations(factoryDir, entries);
+    return { ok: true, value: keys.map((key) => paths.get(key) as string) };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 export function applyConfig(repo: string, source: string, validateTree: Validator, dryRun = false) {
   return attempt(async () => {
-    const files = new Map<string, ReturnType<typeof definition> & { bytes: Buffer }>();
+    const files = new Map<string, Definition & { bytes: Buffer }>();
     for (const file of inputs(source)) {
       const text = readFileSync(file, "utf8");
       const docs = parseAllDocuments(text);
@@ -105,18 +148,10 @@ export function applyConfig(repo: string, source: string, validateTree: Validato
     if (!files.size) throw new Error("No configuration documents found");
     return transaction(repo, async (stage) => {
       const changes: Change[] = [];
-      const existing = installed(stage);
-      const owners = new Map([...existing].map(([key, path]) => [path, key]));
-      for (const key of [...files.keys()].sort()) {
+      for (const [key, path] of destinations(stage, files)) {
         const entry = files.get(key);
         if (!entry) throw new Error("Missing planned document");
-        let path = existing.get(key) ?? entry.path;
-        if (owners.has(path) && owners.get(path) !== key && entry.version !== undefined)
-          path = entry.path.replace(/\.yaml$/, `.v${entry.version}.yaml`);
-        if (owners.has(path) && owners.get(path) !== key)
-          throw new Error(`Config target collision: ${path}`);
         changes.push(put(stage, path, entry.bytes));
-        owners.set(path, key);
       }
       changes.sort((a, b) => (a.path < b.path ? -1 : 1));
       verifyPinsIfPresent(stage);

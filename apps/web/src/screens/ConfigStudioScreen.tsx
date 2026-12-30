@@ -287,8 +287,10 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
 
   const grouped = useMemo(() => groupConfigTree(tree?.entries ?? []), [tree]);
   const routerForm = useMemo(() => readRouterForm(content), [content]);
-  const target = routerForm ? routerTarget(routerForm.name, tree?.entries ?? []) : openedPath;
+  /** The file applying writes. */
+  const target = routerForm ? routerTarget(routerForm.name, tree?.entries ?? []) : activePath;
   const replaces = tree?.entries.some((entry) => entry.path === target);
+  const file = { path: target, content };
 
   async function openFile(path: string) {
     if (!studio) return;
@@ -411,7 +413,7 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
     setBusy(true);
     setSaveError(null);
     const res = await studio.validate({
-      files: [{ path: activePath, content }],
+      files: [file],
       checkTeamPolicy: true,
     });
     setBusy(false);
@@ -429,7 +431,7 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
     setSaveResult(null);
     const res = await studio.apply({
       mode: saveMode,
-      files: [{ path: activePath, content }],
+      files: [file],
       ...(saveMode === "pr" && prBranch.trim() ? { branch: prBranch.trim() } : {}),
       ...(saveMode === "pr" && prTitle.trim() ? { prTitle: prTitle.trim() } : {}),
     });
@@ -441,7 +443,7 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
     setSaveResult(res.value);
     if (saveMode === "atomic") {
       setDirty(false);
-      await loadTree(activePath);
+      await loadTree(target);
     }
   }
 
@@ -454,7 +456,7 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
       labels: splitLabels(rehLabels),
       ...(rehWorkflow.trim() ? { workflow: rehWorkflow.trim() } : {}),
       ...(rehScenario.trim() ? { scenario: rehScenario } : {}),
-      ...(dirty && activePath ? { files: [{ path: activePath, content }] } : {}),
+      ...(dirty && activePath ? { files: [file] } : {}),
     });
     setBusy(false);
     if (res.ok) setRehResult(res.value);
@@ -476,7 +478,7 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
         priorGateFailures: simRetry,
       },
       diff: { filesChanged: 3, linesChanged: simLines, paths: ["src/auth.ts"] },
-      ...(dirty && activePath ? { overrides: [{ path: activePath, content }] } : {}),
+      ...(dirty && activePath ? { overrides: [file] } : {}),
     });
     setBusy(false);
     if (res.ok) setSimResult(res.value);
@@ -634,12 +636,13 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
             </div>
           )}
 
-          {target !== openedPath && (replaces || openedPath) && (
+          {target !== openedPath && (replaces || (routerForm && openedPath)) && (
             <div className="sf-studio__diag">
               {replaces ? (
                 <>
-                  <code>.factory/{target}</code> already holds a router with this name. Applying
-                  replaces it.
+                  <code>.factory/{target}</code>{" "}
+                  {routerForm ? "already holds a router with this name" : "already exists"}.
+                  Applying replaces it.
                 </>
               ) : (
                 <>
@@ -788,7 +791,7 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
                     Nothing runs and nothing is saved.{" "}
                     {dirty && activePath ? (
                       <>
-                        Uses your unsaved edit to <code>.factory/{activePath}</code>.
+                        Uses your unsaved edit to <code>.factory/{target}</code>.
                       </>
                     ) : (
                       "No unsaved edits: rehearses the files saved on disk."

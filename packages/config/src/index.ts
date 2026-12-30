@@ -1,4 +1,4 @@
-export { applyConfig } from "./documents.ts";
+export { applyConfig, configTargets } from "./documents.ts";
 export {
   integrity,
   type Lock,
