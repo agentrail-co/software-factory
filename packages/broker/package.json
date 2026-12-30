@@ -18,7 +18,7 @@
     "@agentrail/directory": "workspace:*",
     "@agentrail/net": "workspace:*",
     "@agentrail/residency": "workspace:*",
-    "jose": "6.2.18"
+    "jose": "6.3.1"
   },
   "devDependencies": {
     "fast-check": "4.11.0"
