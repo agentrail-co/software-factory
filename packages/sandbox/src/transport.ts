@@ -284,14 +284,14 @@ export async function* exchange(
         .replace(/\s+/g, " ")
         .trim();
       // Kept short; a cut ends at a word, marked with an ellipsis so it doesn't read as complete.
+      // One character more shows whether the 200th ends a word; stderr past 512 bytes was cut too.
       const chars = [...clean];
-      const detail =
-        chars.length <= 200
-          ? clean
-          : `${chars
-              .slice(0, 200)
-              .join("")
-              .replace(/\s+\S*$/, "")}…`;
+      const cut = chars.length > 200 || (stderrBytes >= 512 && chars.length > 0);
+      const words = chars
+        .slice(0, 201)
+        .join("")
+        .replace(/\s+\S*$/, "");
+      const detail = cut ? `${[...words].slice(0, 200).join("")}…` : clean;
       throw new SandboxError(
         "unavailable",
         detail

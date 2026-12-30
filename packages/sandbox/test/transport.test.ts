@@ -173,6 +173,10 @@ describe("transport failure detail", () => {
   it("keeps a short stderr whole, and cuts one long word at the limit", async () => {
     expect(await fail("no such image")).toBe(`${prefix}no such image`);
     expect(await fail("x".repeat(300))).toBe(`${prefix}${"x".repeat(200)}…`);
+    // A word that ends at the limit is kept whole.
+    expect(await fail(`${"x".repeat(195)} abcd next`)).toBe(`${prefix}${"x".repeat(195)} abcd…`);
+    // Output past the 512-byte capture is marked as cut even when it collapses under the limit.
+    expect(await fail(`short error${" ".repeat(600)}tail`)).toBe(`${prefix}short…`);
   });
 });
 
