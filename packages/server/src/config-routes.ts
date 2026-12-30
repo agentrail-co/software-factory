@@ -610,10 +610,14 @@ export async function applyYamlEdits(
     const applied = await applyConfig(
       repoRootFor(factoryRoot),
       stageDir,
-      async () => {
+      async (staged) => {
         // Recheck under applyConfig's writer lock before the staged tree is published.
         if (expectedDigest && snapshotOf(listTree(factoryRoot), sha256).digest !== expectedDigest)
           throw new Error("stale config digest");
+        // Another program may have moved a file since the check above, so compare where the
+        // documents really are in the staged tree.
+        if (misplacedEdits(staged, edits).length)
+          throw new Error(".factory changed during the save. Retry the operation.");
       },
       false,
     );

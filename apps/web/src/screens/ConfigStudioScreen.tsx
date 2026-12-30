@@ -30,6 +30,7 @@ import {
   groupConfigTree,
   newAgentTemplate,
   newBenchmarkTemplate,
+  normalizeConfigPath,
   readRouterForm,
   routerTarget,
   serializeRouterDraft,
@@ -288,14 +289,15 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
   const grouped = useMemo(() => groupConfigTree(tree?.entries ?? []), [tree]);
   const routerForm = useMemo(() => readRouterForm(content), [content]);
   const file = { path: activePath, content };
-  const moved = activePath !== openedPath;
-  const replaces = moved && tree?.entries.some((entry) => entry.path === activePath);
+  const path = normalizeConfigPath(activePath);
+  const moved = path !== openedPath;
+  const replaces = moved && tree?.entries.some((entry) => entry.path === path);
   /** A router renamed in the form, which doesn't show the path. */
   const creates =
     moved &&
     openedPath &&
     routerForm &&
-    routerTarget(routerForm.name, tree?.entries ?? []) === activePath;
+    routerTarget(routerForm.name, tree?.entries ?? []) === path;
 
   async function openFile(path: string) {
     if (!studio) return;
@@ -646,11 +648,11 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
             <div className="sf-studio__diag">
               {replaces ? (
                 <>
-                  <code>.factory/{activePath}</code> already exists. Applying replaces it.
+                  <code>.factory/{path}</code> already exists. Applying replaces it.
                 </>
               ) : (
                 <>
-                  Applying creates <code>.factory/{activePath}</code>.
+                  Applying creates <code>.factory/{path}</code>.
                 </>
               )}
               {openedPath && (

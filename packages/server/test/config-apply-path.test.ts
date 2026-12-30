@@ -3,6 +3,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -15,6 +16,7 @@ import {
   type ConfigValidateResponse,
 } from "@agentrail/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { applyYamlEdits } from "../src/config-routes.ts";
 import { createApp, LOCAL_OWNER, memorySource } from "../src/index.ts";
 
 const temps: string[] = [];
@@ -79,6 +81,7 @@ function studio() {
     return { status: res.status, body: await res.json() };
   };
   return {
+    root,
     validate: async (...files: { path: string; content: string }[]) =>
       (await post(API_ROUTES.configValidate, { files })).body as ConfigValidateResponse,
     apply: async (...files: { path: string; content: string }[]) => {
@@ -165,6 +168,27 @@ describe("the file that Config Studio applies an edit to", () => {
     expect(disk()).toEqual(FILES);
     expect((await apply(agent, gate)).status).toBe(200);
     expect(Object.keys(disk())).toEqual(expect.arrayContaining([agent.path, gate.path]));
+  });
+
+  it("refuses a file that another program renames while it's being saved", async () => {
+    const { root, disk } = studio();
+    const content = `${GATE}# edited\n`;
+    let reads = 0;
+    const edit = {
+      path: "gates/lint.yaml",
+      // Read once to check where it goes, and again to stage it.
+      get content() {
+        if (++reads === 2) renameSync(join(root, "gates/lint.yaml"), join(root, "gates/moved.yml"));
+        return content;
+      },
+    };
+    expect(await applyYamlEdits(root, [edit])).toEqual({
+      ok: false,
+      status: 422,
+      error: ".factory changed during the save. Retry the operation.",
+    });
+    const { "gates/lint.yaml": moved, ...others } = FILES;
+    expect(disk()).toEqual({ ...others, "gates/moved.yml": moved });
   });
 
   it("refuses two edits that declare the same document", async () => {
