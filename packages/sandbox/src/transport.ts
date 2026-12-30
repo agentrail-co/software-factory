@@ -273,7 +273,7 @@ export async function* exchange(
     ]);
     if (timedOut) throw new SandboxError("timeout", "Sandbox transport operation timed out");
     if (!success) {
-      const detail = Buffer.concat(stderrChunks)
+      const clean = Buffer.concat(stderrChunks)
         .toString("utf8")
         .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi, "$1***@")
         .replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "[redacted]")
@@ -282,8 +282,16 @@ export async function* exchange(
           "[redacted]",
         )
         .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, 200);
+        .trim();
+      // Kept short; a cut ends at a word, marked with an ellipsis so it doesn't read as complete.
+      const chars = [...clean];
+      const detail =
+        chars.length <= 200
+          ? clean
+          : `${chars
+              .slice(0, 200)
+              .join("")
+              .replace(/\s+\S*$/, "")}…`;
       throw new SandboxError(
         "unavailable",
         detail
