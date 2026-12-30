@@ -44,7 +44,9 @@ describe("configTargets", () => {
     const repo = directory(INSTALLED);
     const texts = cases.map(([text]) => text);
     const paths = cases.map(([, path]) => path);
-    expect(configTargets(join(repo, ".factory"), texts)).toEqual({ ok: true, value: paths });
+    expect(configTargets(join(repo, ".factory"), texts)).toEqual(
+      paths.map((value) => ({ ok: true, value })),
+    );
 
     // The names of the source files don't matter.
     const source = directory(Object.fromEntries(texts.map((text, i) => [`${i}.yaml`, text])));
@@ -54,18 +56,19 @@ describe("configTargets", () => {
       expect(readFileSync(join(repo, ".factory", path), "utf8")).toBe(text);
   });
 
-  it("fails where applyConfig does", async () => {
+  it("fails where applyConfig does, and says for which document", async () => {
     const taken = { ...INSTALLED, ".factory/gates/types.yaml": gate("other") };
     for (const [files, texts] of [
-      [taken, [gate("types")]],
+      [taken, [gate("lint"), gate("types")]],
       [INSTALLED, [gate("lint"), gate("lint", "again")]],
       [INSTALLED, ["kind: Gate\n"]],
     ] as const) {
       const repo = directory(files);
       const targets = configTargets(join(repo, ".factory"), texts);
       const source = directory(Object.fromEntries(texts.map((text, i) => [`${i}.yaml`, text])));
-      expect(targets.ok).toBe(false);
-      expect(await applyConfig(repo, source, async () => {})).toEqual(targets);
+      const refused = targets.filter((target) => !target.ok);
+      expect(refused).toEqual([targets.at(-1)]);
+      expect(await applyConfig(repo, source, async () => {})).toEqual(refused[0]);
     }
   });
 });

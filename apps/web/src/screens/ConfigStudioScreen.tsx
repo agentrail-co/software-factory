@@ -287,10 +287,15 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
 
   const grouped = useMemo(() => groupConfigTree(tree?.entries ?? []), [tree]);
   const routerForm = useMemo(() => readRouterForm(content), [content]);
-  /** The file applying writes. */
-  const target = routerForm ? routerTarget(routerForm.name, tree?.entries ?? []) : activePath;
-  const replaces = tree?.entries.some((entry) => entry.path === target);
-  const file = { path: target, content };
+  const file = { path: activePath, content };
+  const moved = activePath !== openedPath;
+  const replaces = moved && tree?.entries.some((entry) => entry.path === activePath);
+  /** A router renamed in the form, which doesn't show the path. */
+  const creates =
+    moved &&
+    openedPath &&
+    routerForm &&
+    routerTarget(routerForm.name, tree?.entries ?? []) === activePath;
 
   async function openFile(path: string) {
     if (!studio) return;
@@ -443,7 +448,7 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
     setSaveResult(res.value);
     if (saveMode === "atomic") {
       setDirty(false);
-      await loadTree(target);
+      await loadTree(activePath);
     }
   }
 
@@ -506,6 +511,7 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
     }
     setValidation(null);
     setSaveResult(null);
+    setSaveError(null);
   }
 
   function editRouterFile(next: string) {
@@ -636,17 +642,15 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
             </div>
           )}
 
-          {target !== openedPath && (replaces || (routerForm && openedPath)) && (
+          {(replaces || creates) && (
             <div className="sf-studio__diag">
               {replaces ? (
                 <>
-                  <code>.factory/{target}</code>{" "}
-                  {routerForm ? "already holds a router with this name" : "already exists"}.
-                  Applying replaces it.
+                  <code>.factory/{activePath}</code> already exists. Applying replaces it.
                 </>
               ) : (
                 <>
-                  Applying creates <code>.factory/{target}</code>.
+                  Applying creates <code>.factory/{activePath}</code>.
                 </>
               )}
               {openedPath && (
@@ -791,7 +795,7 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
                     Nothing runs and nothing is saved.{" "}
                     {dirty && activePath ? (
                       <>
-                        Uses your unsaved edit to <code>.factory/{target}</code>.
+                        Uses your unsaved edit to <code>.factory/{activePath}</code>.
                       </>
                     ) : (
                       "No unsaved edits: rehearses the files saved on disk."

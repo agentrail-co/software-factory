@@ -560,11 +560,12 @@ function misplacedEdits(
     factoryRoot,
     files.map((f) => f.content),
   );
-  // applyConfig would refuse them all, for the same reason
-  if (!targets.ok) return files.slice(0, 1).map((f) => problem(f.path, targets.error));
   return files.flatMap(({ path }, i) => {
-    const target = targets.value[i];
-    if (!target || target === path) return [];
+    const found = targets[i];
+    if (!found) return [];
+    if (!found.ok) return problem(path, found.error);
+    const target = found.value;
+    if (target === path) return [];
     if (!existsSync(join(factoryRoot, target)))
       return problem(
         path,

@@ -82,6 +82,11 @@ function installed(stage: string) {
   return names;
 }
 
+const failure = (error: unknown) => ({
+  ok: false as const,
+  error: error instanceof Error ? error.message : String(error),
+});
+
 /**
  * The file each document goes to, by its key: the one that already declares it, or a new one named
  * after it. A new version of a workflow gets a file of its own.
@@ -89,37 +94,45 @@ function installed(stage: string) {
 function destinations(factoryDir: string, entries: ReadonlyMap<string, Definition>) {
   const existing = installed(factoryDir);
   const owners = new Map([...existing].map(([key, path]) => [path, key]));
-  const paths = new Map<string, string>();
+  const targets = new Map<string, Result<string>>();
   for (const [key, entry] of [...entries].sort(([a], [b]) => (a < b ? -1 : 1))) {
     let path = existing.get(key) ?? entry.path;
     if (owners.has(path) && owners.get(path) !== key && entry.version !== undefined)
       path = entry.path.replace(/\.yaml$/, `.v${entry.version}.yaml`);
-    if (owners.has(path) && owners.get(path) !== key)
-      throw new Error(`Config target collision: ${path}`);
-    paths.set(key, path);
+    if (owners.has(path) && owners.get(path) !== key) {
+      targets.set(key, failure(`Config target collision: ${path}`));
+      continue;
+    }
+    targets.set(key, { ok: true, value: path });
     owners.set(path, key);
   }
-  return paths;
+  return targets;
 }
 
 /**
- * The files in `factoryDir` that `applyConfig` would write these documents to, in the same order.
- * It goes by what a document declares, not by where it comes from, so a caller that has a file in
- * mind can check that it's the same one.
+ * For each document, the file in `factoryDir` that `applyConfig` would write it to, or why it would
+ * refuse them all. It goes by what a document declares, not by where it comes from, so a caller
+ * that has a file in mind can check that it's the same one.
  */
-export function configTargets(factoryDir: string, documents: readonly string[]): Result<string[]> {
-  try {
-    const entries = new Map<string, Definition>();
-    const keys = documents.map((text) => {
+export function configTargets(factoryDir: string, documents: readonly string[]): Result<string>[] {
+  const entries = new Map<string, Definition>();
+  const keys = documents.map((text): Result<string> => {
+    try {
       const entry = definition(parse(text));
-      if (entries.has(entry.key)) throw new Error(`Duplicate target: ${entry.key}`);
+      if (entries.has(entry.key)) return failure(`Duplicate target: ${entry.key}`);
       entries.set(entry.key, entry);
-      return entry.key;
-    });
-    const paths = destinations(factoryDir, entries);
-    return { ok: true, value: keys.map((key) => paths.get(key) as string) };
+      return { ok: true, value: entry.key };
+    } catch (error) {
+      return failure(error);
+    }
+  });
+  try {
+    const targets = destinations(factoryDir, entries);
+    return keys.map((key) =>
+      key.ok ? (targets.get(key.value) ?? failure("Missing planned document")) : key,
+    );
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    return keys.map((key) => (key.ok ? failure(error) : key));
   }
 }
 
@@ -148,10 +161,11 @@ export function applyConfig(repo: string, source: string, validateTree: Validato
     if (!files.size) throw new Error("No configuration documents found");
     return transaction(repo, async (stage) => {
       const changes: Change[] = [];
-      for (const [key, path] of destinations(stage, files)) {
+      for (const [key, target] of destinations(stage, files)) {
         const entry = files.get(key);
         if (!entry) throw new Error("Missing planned document");
-        changes.push(put(stage, path, entry.bytes));
+        if (!target.ok) throw new Error(target.error);
+        changes.push(put(stage, target.value, entry.bytes));
       }
       changes.sort((a, b) => (a.path < b.path ? -1 : 1));
       verifyPinsIfPresent(stage);

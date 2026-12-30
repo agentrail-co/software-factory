@@ -170,11 +170,16 @@ describe("the file that Config Studio applies an edit to", () => {
   it("refuses two edits that declare the same document", async () => {
     const { validate, apply, disk } = studio();
     const content = GATE.replace("name: lint", "name: types");
-    const files = ["gates/types.yaml", "gates/more-types.yaml"].map((path) => ({ path, content }));
+    const gates = ["gates/types.yaml", "gates/more-types.yaml"].map((path) => ({ path, content }));
+    const files = [{ path: "factory.yaml", content: FACTORY }, ...gates];
     const checked = await validate(...files);
     expect(checked.ok).toBe(false);
     expect(checked.diagnostics).toMatchObject([
-      { code: "wrong-file", message: "Duplicate target: gates/types.yaml" },
+      {
+        path: "gates/more-types.yaml",
+        code: "wrong-file",
+        message: "Duplicate target: gates/types.yaml",
+      },
     ]);
     expect((await apply(...files)).status).toBe(422);
     expect(disk()).toEqual(FILES);
