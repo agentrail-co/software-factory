@@ -14,6 +14,7 @@ import {
   type ConfigValidateResponse,
 } from "@agentrail/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
 import { createApp, LOCAL_OWNER, memorySource } from "../src/index.ts";
 
 const temps: string[] = [];
@@ -398,6 +399,48 @@ ${spec}`);
       expect(cases.map((c) => c.id)).toEqual(["first", "fix-webhook-retry-dedupe"]);
       expect(names).toContain("notes");
       expect(text).toContain("# Owned by the platform team.");
+    });
+
+    it.each(["a file", "memory"])("keeps both of two overlapping cases in %s", async (where) => {
+      const dir = makeWorkspace();
+      const file = join(dir, ".factory", "benchmarks", "notes.yaml");
+      if (where === "a file") writeFileSync(file, head);
+      const server = createApp({
+        source: memorySource(),
+        version: "0.2.0",
+        me: LOCAL_OWNER,
+        port: () => 43110,
+        benchmarks: where === "a file" ? { factoryDir: dir } : { suites: [parseYaml(head)] },
+      });
+      const add = (title: string, before?: () => Promise<unknown>) =>
+        server.fetch(
+          new Request(`${ORIGIN}/api/v0/benchmarks/notes/cases`, {
+            method: "POST",
+            headers,
+            // The body arrives once `before` is done, which starts when the server reads it.
+            body: new ReadableStream(
+              {
+                async pull(controller) {
+                  await before?.();
+                  const body = JSON.stringify({ title, expectedGates: { unit_tests: "pass" } });
+                  controller.enqueue(new TextEncoder().encode(body));
+                  controller.close();
+                },
+              },
+              { highWaterMark: 0 },
+            ),
+            duplex: "half",
+          } as RequestInit),
+        );
+      let second: Response | undefined;
+      const first = await add("Slow", async () => {
+        second = await add("Fast");
+      });
+      expect([first.status, second?.status]).toEqual([201, 201]);
+      const { cases } = (await first.json()) as BenchmarkDetailResponse;
+      expect(cases.map((c) => c.id)).toEqual(["fast", "slow"]);
+      if (where === "a file")
+        expect(parseYaml(readFileSync(file, "utf8")).spec.cases).toHaveLength(2);
     });
 
     it("refuses a case that would stop the suite from loading, and leaves the file alone", async () => {

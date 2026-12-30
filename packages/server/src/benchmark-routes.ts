@@ -243,14 +243,15 @@ export function benchmarkRoutes(
     if (authErr) return authErr;
     const name = c.req.param("suite");
     if (!SUITE_NAME.test(name)) return error(c, 400, "invalid benchmark suite name");
-    const entry = loadSuites().get(name);
-    if (!entry) return error(c, 404, `benchmark suite not found: ${name}`);
     const parsed = await jsonBody(c, 64 * 1024);
     if (!parsed.ok) return parsed.response;
     const b = parsed.value as Partial<AddBenchmarkCaseRequest>;
     if (!isRecord(b) || typeof b.title !== "string" || !isRecord(b.expectedGates)) {
       return error(c, 400, "title and expectedGates are required");
     }
+    // Nothing may wait between this read and the write: a case added meanwhile would be lost.
+    const entry = loadSuites().get(name);
+    if (!entry) return error(c, 404, `benchmark suite not found: ${name}`);
     const expectedGates: Record<string, "pass" | "fail"> = {};
     for (const [k, v] of Object.entries(b.expectedGates)) {
       if (v === "pass" || v === "fail") expectedGates[k] = v;
