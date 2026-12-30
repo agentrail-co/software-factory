@@ -177,6 +177,8 @@ describe("transport failure detail", () => {
     expect(await fail(`${"x".repeat(195)} abcd next`)).toBe(`${prefix}${"x".repeat(195)} abcd…`);
     // Output past the 512-byte capture is marked as cut even when it collapses under the limit.
     expect(await fail(`short error${" ".repeat(600)}tail`)).toBe(`${prefix}short…`);
+    // Exactly 512 bytes were all captured, so nothing is marked as cut.
+    expect(await fail(`short error${" ".repeat(501)}`)).toBe(`${prefix}short error`);
   });
 });
 

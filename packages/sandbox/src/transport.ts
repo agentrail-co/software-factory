@@ -234,10 +234,12 @@ export async function* exchange(
   const { exited } = child;
   const stderrChunks: Buffer[] = [];
   let stderrBytes = 0;
+  let stderrDropped = false;
   child.stderr.on("data", (chunk: Buffer | string) => {
-    if (stderrBytes >= 512) return;
     const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
     const slice = buf.subarray(0, 512 - stderrBytes);
+    if (slice.length < buf.length) stderrDropped = true;
+    if (!slice.length) return;
     stderrChunks.push(slice);
     stderrBytes += slice.length;
   });
@@ -284,9 +286,9 @@ export async function* exchange(
         .replace(/\s+/g, " ")
         .trim();
       // Kept short; a cut ends at a word, marked with an ellipsis so it doesn't read as complete.
-      // One character more shows whether the 200th ends a word; stderr past 512 bytes was cut too.
+      // One character more shows whether the 200th ends a word; stderr past the capture was cut too.
       const chars = [...clean];
-      const cut = chars.length > 200 || (stderrBytes >= 512 && chars.length > 0);
+      const cut = chars.length > 200 || (stderrDropped && chars.length > 0);
       const words = chars
         .slice(0, 201)
         .join("")
