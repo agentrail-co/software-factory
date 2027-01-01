@@ -8,7 +8,7 @@ import {
 } from "@agentrail/contracts";
 import { TERMINAL } from "@agentrail/workflow";
 import { DEFAULT_RUN_URL, type RunArgs } from "./run-args.ts";
-import { isRec } from "./util.ts";
+import { isRec, oneLine } from "./util.ts";
 
 const POLL_INTERVAL_MS = 1000;
 
@@ -140,7 +140,7 @@ export async function runCommand(args: RunArgs, rt: RunRuntime): Promise<number>
         else {
           const iteration = stage.iteration === undefined ? "" : ` i${stage.iteration}`;
           const branch = stage.branch === undefined ? "" : ` ${stage.branch}`;
-          const reason = error ? ` (${error.code}): ${error.message}` : "";
+          const reason = error ? ` (${error.code}): ${oneLine(error.message)}` : "";
           rt.out(`Stage ${stage.id}#${stage.attempt}${iteration}${branch} ${status}${reason}\n`);
         }
       }

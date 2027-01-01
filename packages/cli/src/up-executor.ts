@@ -28,6 +28,7 @@ import type {
 } from "@agentrail/workflow";
 import { type JudgeCatalog, type RunTokens, workflowModels } from "./up-model-proxy.ts";
 import type { AgentSandboxes } from "./up-sandboxes.ts";
+import { oneLine } from "./util.ts";
 
 export type LaneExecutorOptions = {
   sandboxes: AgentSandboxes;
@@ -73,6 +74,26 @@ const failed = (code: string, message: string, retryable: boolean): AgentStageOu
   retryable,
   usage: { costUsd: 0 },
 });
+
+/** Says why an agent stage failed on the console, where the run's events are not shown. */
+export function reportFailures(
+  executor: AgentStageExecutor,
+  warn: (message: string) => void,
+): AgentStageExecutor {
+  return {
+    async run(request, hooks) {
+      const outcome = await executor.run(request, hooks);
+      if (outcome.kind === "failed") {
+        const { stage, runId } = request;
+        const { code, message } = outcome.error;
+        warn(
+          `run ${runId}: stage ${stage.id}#${stage.attempt} failed (${code}): ${oneLine(message)}`,
+        );
+      }
+      return outcome;
+    },
+  };
+}
 
 export function laneExecutor(options: LaneExecutorOptions): AgentStageExecutor {
   const harnesses = options.harnesses ?? (() => defaultHarnesses(process.env.FACTORY_ACP_COMMAND));

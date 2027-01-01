@@ -11,7 +11,7 @@ import { startUp, type UpRuntime } from "../src/up.ts";
 import { agentLoader, workerId } from "../src/up-agents.ts";
 import { every, rejectionText } from "../src/up-agents-runtime.ts";
 import { parseUpArgs, UP_USAGE, UP_USAGE_LINE } from "../src/up-args.ts";
-import { laneExecutor } from "../src/up-executor.ts";
+import { laneExecutor, reportFailures } from "../src/up-executor.ts";
 import { startModelProxy } from "../src/up-model-proxy.ts";
 import { createForgeObserver, createReviewBridge, pullRequestOf } from "../src/up-reviews.ts";
 import {
@@ -1140,5 +1140,32 @@ describe("every: the coordinator's loops", () => {
     release();
     await wait(MS * 10);
     expect(runs).toBe(2);
+  });
+});
+
+describe("factory up --agents: stage failures on the console", () => {
+  it("prints a failed agent stage's code and message as one line, and passes outcomes through (#498)", async () => {
+    const failed = {
+      kind: "failed" as const,
+      error: {
+        code: "sandbox_failed",
+        message: "can't create the sandbox:\u001b[31m Unable\nto find image",
+      },
+      retryable: true,
+      usage: { costUsd: 0 },
+    };
+    const submitted = { kind: "submitted" as const, artifacts: [], usage: { costUsd: 0 } };
+    const warnings: string[] = [];
+    const outcomes = [failed, submitted];
+    const executor = reportFailures({ run: async () => outcomes.shift() ?? submitted }, (line) =>
+      warnings.push(line),
+    );
+    const request = { runId: "run-1", stage: { id: "triage", attempt: 2 } } as AgentStageRequest;
+    const hooks = {} as Parameters<typeof executor.run>[1];
+    expect(await executor.run(request, hooks)).toBe(failed);
+    expect(await executor.run(request, hooks)).toBe(submitted);
+    expect(warnings).toEqual([
+      "run run-1: stage triage#2 failed (sandbox_failed): can't create the sandbox: [31m Unable to find image",
+    ]);
   });
 });

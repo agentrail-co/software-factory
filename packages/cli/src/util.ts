@@ -5,6 +5,14 @@ export function isRec(v: unknown): v is Rec {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+/** Text from outside the factory (sandbox output, a model) as one terminal-safe line. */
+export function oneLine(text: string): string {
+  return text
+    .replace(/[\p{Cc}\p{Cf}]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function str(v: unknown): string | undefined {
   return typeof v === "string" ? v : undefined;
 }

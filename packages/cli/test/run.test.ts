@@ -224,6 +224,29 @@ describe("factory run --follow", () => {
     }
   });
 
+  it("prints a stage error as one line without terminal escapes (#498)", async () => {
+    const event = {
+      id: "e1",
+      type: "stage.completed",
+      payload: {
+        stage: { id: "triage", attempt: 1 },
+        outcome: "failed",
+        error: {
+          code: "sandbox_failed",
+          message: "Unable to find image\u001b[2J 'runner'\nlocally",
+        },
+      },
+    };
+    const run = invoke(
+      ["-f", "Fix delivery attempts"],
+      responses(submit(), detail("failed", [event])),
+    );
+    expect(await run.completion).toBe(1);
+    expect(run.stdout[1]).toBe(
+      "Stage triage#1 failed (sandbox_failed): Unable to find image [2J 'runner' locally\n",
+    );
+  });
+
   it("prints each stage event once, including stages completed between polls, and stops at approval", async () => {
     const triage = { id: "triage", attempt: 1 };
     const started = { id: "e1", type: "stage.started", payload: { stage: triage } };
