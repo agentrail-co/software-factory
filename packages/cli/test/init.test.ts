@@ -548,8 +548,8 @@ describe("factory init", () => {
         files: PYTHON_REPO,
         starter: "action/runner/Dockerfile.python",
         says: [
-          "`uv sync --frozen`",
-          "install uv in it first",
+          "`uv sync --frozen --no-install-project`",
+          "install uv in it first, and uncomment its /opt/venv lines",
           'Then set `environment.image` in .factory/runners/default.yaml to "',
           "(it is python:3.13-slim now",
         ],
@@ -559,6 +559,36 @@ describe("factory init", () => {
         files: PIP_REPO,
         starter: "action/runner/Dockerfile.python",
         says: ["`pip install -r requirements.txt`", "(it is python:3.13-slim now"],
+        lacks: ["/opt/venv"],
+      },
+      {
+        name: "poetry",
+        files: { "pyproject.toml": "[tool.poetry]\n", "poetry.lock": "" },
+        starter: "action/runner/Dockerfile.python",
+        says: [
+          "`poetry install --no-interaction --no-root`",
+          "install poetry in it first, and uncomment its /opt/venv lines",
+        ],
+        lacks: ["PDM clears PYTHONPATH"],
+      },
+      {
+        name: "pdm",
+        files: { "pyproject.toml": "[tool.pdm]\n", "pdm.lock": "" },
+        starter: "action/runner/Dockerfile.python",
+        says: [
+          "`pdm install --frozen-lockfile --no-self`",
+          "install pdm in it first, and uncomment its /opt/venv lines",
+          'PDM clears PYTHONPATH, so if your tests import your package, also set `pythonpath = [".", "src"]` under [tool.pytest.ini_options]',
+        ],
+      },
+      {
+        name: "pipenv",
+        files: { Pipfile: '[dev-packages]\npytest = "*"\n', "Pipfile.lock": "{}" },
+        starter: "action/runner/Dockerfile.python",
+        says: [
+          "`pipenv install --dev --deploy`",
+          "install pipenv in it first, and uncomment its /opt/venv lines",
+        ],
       },
       {
         name: "go without go.sum",
@@ -629,6 +659,19 @@ describe("factory init", () => {
       else expect(runner, c.name).not.toContain("setup:");
       if (c.name === "uv" || c.name === "pip")
         expect(runner).toContain('environment: { image: "python:3.13-slim" }');
+    }
+  });
+
+  it("shows each Python tool's install command in the starter, after the shared /opt/venv", () => {
+    const starter = readFileSync(
+      join(import.meta.dirname, "../../../action/runner/Dockerfile.python"),
+      "utf8",
+    );
+    const venv = starter.indexOf("# ENV VIRTUAL_ENV=/opt/venv PATH=/opt/venv/bin:$PATH");
+    expect(venv).toBeGreaterThan(-1);
+    for (const lock of ["uv.lock", "poetry.lock", "pdm.lock", "Pipfile"]) {
+      const { install } = detectStack(repoOf({ "pyproject.toml": "", [lock]: "" }).dir).commands;
+      expect(starter.indexOf(`RUN ${install}\n`), lock).toBeGreaterThan(venv);
     }
   });
 
