@@ -19,8 +19,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends git && \
 # With uv, Poetry, PDM or Pipenv, uncomment these lines instead, and name your tool in the first.
 # These tools keep one environment per project directory, and the verifier's checkout is in another
 # directory than this build, so they need one at a fixed path. The project itself isn't installed:
-# PYTHONPATH makes your package importable from the checkout, in the root or in src/. PDM clears
-# PYTHONPATH; there, set `pythonpath = [".", "src"]` under [tool.pytest.ini_options] instead.
+# PYTHONPATH makes your package importable from the checkout, in the root or in src/. `pdm run`
+# clears it, so with PDM also add `_.env = { PYTHONPATH = ".:src" }` under [tool.pdm.scripts].
 # RUN pip install --no-cache-dir uv
 # RUN python -m venv /opt/venv
 # ENV VIRTUAL_ENV=/opt/venv PATH=/opt/venv/bin:$PATH PYTHONPATH=.:src

@@ -122,7 +122,7 @@ function starterEdit(stack: Stack): string {
         : "";
     const pdm =
       stack.packageManager === "pdm"
-        ? '. PDM clears PYTHONPATH, so if your tests import your package, also set `pythonpath = [".", "src"]` under [tool.pytest.ini_options]'
+        ? '. PDM clears PYTHONPATH, so if your tests import your package, also add `_.env = { PYTHONPATH = ".:src" }` under [tool.pdm.scripts] in pyproject.toml'
         : "";
     return `Edit its install lines to install your third-party dependencies${install ? ` with \`${install}\`` : ""}${tool}${note ? `: ${note}` : ""}${pdm}`;
   }

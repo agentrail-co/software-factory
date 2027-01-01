@@ -578,7 +578,7 @@ describe("factory init", () => {
         says: [
           "`pdm install --frozen-lockfile --no-self`",
           "install pdm in it first, and uncomment its /opt/venv lines",
-          'PDM clears PYTHONPATH, so if your tests import your package, also set `pythonpath = [".", "src"]` under [tool.pytest.ini_options]',
+          'PDM clears PYTHONPATH, so if your tests import your package, also add `_.env = { PYTHONPATH = ".:src" }` under [tool.pdm.scripts] in pyproject.toml',
         ],
       },
       {
