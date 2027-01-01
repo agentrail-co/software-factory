@@ -104,7 +104,7 @@ import { addDomainEffectors } from "./up-domains.ts";
 import { laneExecutor } from "./up-executor.ts";
 import { factoryMcpGitAccess } from "./up-factory-mcp.ts";
 import { coordinatorFilteredDomain } from "./up-filtered.ts";
-import { forgeEffectors, forgeGitAuth, forgeRepoResolver } from "./up-forge.ts";
+import { forgeCloneUrl, forgeEffectors, forgeGitAuth, forgeRepoResolver } from "./up-forge.ts";
 import { FACTORY_NET_MISSING, findFactoryNet, superviseGitProxy } from "./up-git-proxy.ts";
 import { repoResolver, resolverInputs } from "./up-github.ts";
 import { embeddedJudge, embeddedJudgeCatalog, judgeSpend } from "./up-judge.ts";
@@ -248,7 +248,8 @@ export async function prepareAgents(input: AgentsInput): Promise<AgentsStarted> 
   }
   const cloneUrl = local
     ? () => local.bare
-    : (rt.cloneUrl ?? ((slug: string) => `${web}/${slug}.git`));
+    : (rt.cloneUrl ??
+      ((slug: string) => (forge ? forgeCloneUrl(forge, slug) : `${web}/${slug}.git`)));
   const changes = gitChangeSource({
     cloneUrl,
     ...(gitAuth && { gitAuth }),
@@ -622,7 +623,7 @@ export async function prepareAgents(input: AgentsInput): Promise<AgentsStarted> 
     local?.credential ??
     rt.gitCredential ??
     (async (_repo, signal) => {
-      // A GitLab or Forgejo token carries no expiry here: re-read it periodically.
+      // A forge's token is read once at startup, so a new one needs a restart.
       if (forge) return { ok: true, value: { token: forge.token, expiresAt: now() + 30 * 60_000 } };
       const provider = connection?.tokenProvider;
       if (provider?.getTokenWithExpiry) {

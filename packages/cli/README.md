@@ -12,6 +12,11 @@ runner, agents and editor support, reports each file, then validates and compile
 result. Review the runner image and its installed dependencies before running gates or
 agents in a sandbox.
 
+A TypeScript repository without a typecheck script gets `tsc --noEmit`, or `tsc -b` when its
+root `tsconfig.json` lists project references, which plain `tsc` ignores. `tsc -b` can write
+build output wherever the projects' own settings put it; with `factory baseline --isolation local`,
+nothing confines that to the gate's checkout.
+
 By default it sets up the agent workflow, Milestone 1b's path from a labelled issue to a
 merged pull request:
 
@@ -410,7 +415,7 @@ To try agents without GitHub at all, use [`factory up --agents --local`](#factor
 | `--owner <login>` | Your GitHub login, so the labels you apply, your GitHub reviews and your web-app decisions are one person. Without it the owner is your OS user name |
 | `--dev-unsafe-local-sandbox` | Development of the factory itself only. Agents run on this machine **without isolation**, as you, with your files and network. Without it, agents run only in Docker (through the egress gateway image) or SSH pools |
 | `--repo`, `--app`, `--github-token` | As for `--verify`. Repositories default to `filter.repos` of the issue intake sources; all must belong to the App installation's owner |
-| `--hooks-port <n>` | Intake webhooks on `127.0.0.1:<n>` at `/hooks/v1/<source id>`: Sentry, PagerDuty, Linear, and Slack sources with `filter.transport: webhook`. Slack webhook intake needs a second Slack app in the same workspace with Socket Mode off. Those sources need `integrations.slack`, share one source id, and use that app's signing secret as `intake.<source id>.signing_secret`. Point its request URLs at `/hooks/v1/<source id>`. It must use its own slash command, not `/factory`. Webhook Slack supports one `slack.command` source and one `slack.app_mention` source for now. A slash command over HTTP gets an empty 200; Slack shows no confirmation. The existing `integrations.slack` app keeps Socket Mode for `/factory link`, help, cards and approvals. `--local` and `--forge` warn that webhook Slack sources receive nothing. `--hooks-port 0` picks a free port; with `--ready-json`, the ready line then reports the bound port as `hooksPort` (the field is absent when no hooks listener is active), so a supervisor can pass `0` and learn the port it got |
+| `--hooks-port <n>` | Intake webhooks on `127.0.0.1:<n>` at `/hooks/v1/<source id>`: Sentry, PagerDuty, Linear, Jira, and Slack sources with `filter.transport: webhook`. Jira needs `integrations.jira`, a `jira.issue` source with `filter.repo` and `filter.label` or `filter.labels`, secrets `intake.<source id>.signing_secret` (one line), `jira.email` and `jira.api_token`. Only the issue title reaches the agent. Bodies over 1 MiB get 413, which Jira does not retry. Atlassian's allowed ports apply to the public HTTPS URL, not to `--hooks-port`. Slack webhook intake needs a second Slack app in the same workspace with Socket Mode off. Those sources need `integrations.slack`, share one source id, and use that app's signing secret as `intake.<source id>.signing_secret`. Point its request URLs at `/hooks/v1/<source id>`. It must use its own slash command, not `/factory`. Webhook Slack supports one `slack.command` source and one `slack.app_mention` source for now. A slash command over HTTP gets an empty 200; Slack shows no confirmation. The existing `integrations.slack` app keeps Socket Mode for `/factory link`, help, cards and approvals. `--local` and `--forge` warn that webhook Slack sources receive nothing. `--hooks-port 0` picks a free port; with `--ready-json`, the ready line then reports the bound port as `hooksPort` (the field is absent when no hooks listener is active), so a supervisor can pass `0` and learn the port it got |
 
 Gates run in the 1a verifier (`@agentrail/verify`'s `createGatePassRunner`): the pushed change is read with local git, each `gate.*` event is recorded through the engine, waivers and resolutions in the run's log count, and a failed pass goes back to the agent as structured feedback. `llm_judge` gates use the same model proxy and keys as the agents ([which model](../../docs/agents-and-models.md#the-judges-model-in-factory-up---agents)). The pass is published as the "Factory gates" check run once the draft pull request exists. Blobs (plans, triage results, transcripts, gate evidence) live in `<state-dir>/evidence/`.
 
@@ -451,13 +456,16 @@ repository at the approved SHA. The checkout stays on its current branch and kee
 unstaged edits. Inspect the result with `git show factory/approved/<run-id>` and apply it with
 `git merge factory/approved/<run-id>` when ready.
 
-### `factory up --agents --forge gitlab|forgejo`
+### `factory up --agents --forge gitlab|forgejo|bitbucket|azure-devops`
 
-Run real agents against one GitLab or Forgejo project, without any GitHub connection. Pass the
-project with `--repo` (`group/project` on GitLab, `owner/name` on Forgejo) and the token in the
-`GITLAB_TOKEN` or `FORGEJO_TOKEN` environment variable (never on the command line). GitLab
-defaults to https://gitlab.com; Forgejo needs its instance with `--forge-url`. An explicitly
-configured instance may sit on a private network: only that origin is reachable.
+Run real agents against one GitLab, Forgejo, Bitbucket Cloud or Azure Repos project, without any
+GitHub connection. Pass the project with `--repo` (`group/project` on GitLab, `owner/name` on Forgejo,
+`workspace/repository` on Bitbucket, `organization/project/repository` on Azure DevOps) and the
+token in the `GITLAB_TOKEN`, `FORGEJO_TOKEN`, `BITBUCKET_TOKEN` or `AZURE_DEVOPS_TOKEN` environment
+variable (never on the command line). GitLab defaults to
+https://gitlab.com and Azure DevOps to https://dev.azure.com; Forgejo needs its instance with `--forge-url`; Bitbucket takes none, as only
+Bitbucket Cloud is supported. An explicitly configured instance may sit on a private network: only
+that origin is reachable.
 
 ```sh
 export GITLAB_TOKEN=glpat-...
@@ -465,12 +473,30 @@ factory up --agents --forge gitlab --repo acme/tools
 
 export FORGEJO_TOKEN=...
 factory up --agents --forge forgejo --forge-url https://forgejo.example --repo acme/tools
+
+export BITBUCKET_TOKEN=...
+factory up --agents --forge bitbucket --repo acme/tools
+
+export AZURE_DEVOPS_TOKEN=...
+factory up --agents --forge azure-devops --repo contoso/tools/widget
 ```
+
+`BITBUCKET_TOKEN` is an access token. The factory reads the account it acts as from the token. A
+repository or workspace access token that may not read its own account needs
+`BITBUCKET_BOT_UUID`, the UUID of the account the token acts as. Startup fails when neither gives
+an account and when the variable is not a UUID. It also refuses a UUID of another account, but
+only when Bitbucket shows the token's account; otherwise the UUID is used unchecked. An account known only by its UUID signs commits as `Software Factory`.
+
+`AZURE_DEVOPS_TOKEN` is a personal access token that may read and write code. Work items and
+changes name the repository `project/repository`, as the organization is the same for the whole
+process. Project and repository names with spaces or other special characters are not supported yet.
+For Azure DevOps Server, `--repo` starts with the collection and `--forge-url` is the server's
+origin; a virtual directory such as `/tfs` is not supported.
 
 The token's user is the factory's bot and commit author. Workflows run against the project's
 default branch and use the forge's effectors (`gitlab.open_merge_request`,
-`forgejo.open_pull_request`, ...); workflows that name GitHub or Linear effectors are refused
-at startup. Git over HTTPS to the instance authenticates with the token, and the scheduler
+`forgejo.open_pull_request`, `bitbucket.open_pull_request`, `azure_devops.open_pull_request`, ...); workflows that name GitHub or
+Linear effectors are refused at startup. Git over HTTPS to the instance authenticates with the token, and the scheduler
 keeps the repository identity startup verified. A state directory keeps the forge and project
 it was started with: reusing it with another forge, project, or GitHub mode is refused.
 
@@ -608,7 +634,7 @@ The checker sees exactly the variables an expression can read where it sits. `sr
 | A `wait` stage's `event.when`               | as a stage, plus `event`                                                                                                                                                                                                                                                                                         |
 | A gate's `pass_when` and `run`              | the artifacts written before (and by) every stage that uses the gate, the params of every workflow that uses it, and the fields every one of those stages' runners has. `pass_when` also sees the gate kind's result: `ci95` for `builtin.bench_compare`, `verdict`, `confidence` and `findings` for `llm_judge` |
 | An approval policy                          | the artifacts it `binds_to`; `approver` in `approvers.policy`                                                                                                                                                                                                                                                    |
-| Intake `when` and `dedupe_key`              | `event` and `work`; a `github.pull_request` source's `when` in factory.yaml sees `event` and `pr` (`draft`, `baseRef`, `headRef`, `isFork`, `labels`, `author`) instead                                                                                                                                          |
+| Intake `when` and `dedupe_key`              | `event` and `work`; a `github.pull_request` source's `when` in factory.yaml sees `event` and `pr` (`draft`, `baseRef`, `headRef`, `isFork`, `labels`, `author`) instead; `github.pull_request_opened` and `github.pull_request_synchronized` sources also see `pull_request` (`number`, `title`, `url`, `labels`, `author`, `draft`, `base_ref`, `base_sha`, `head_ref`, `head_sha`, `is_fork`) |
 | `factory.yaml` routing, a profile's `match` | `work`                                                                                                                                                                                                                                                                                                           |
 
 An artifact is readable only if its declaration has a `schema` (a closed subset of JSON Schema, `ArtifactSchema` in `workflow-template.schema.json`). When an expression fails because of scope, the error says why:

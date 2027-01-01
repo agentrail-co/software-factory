@@ -15,6 +15,8 @@ export interface UpArgs {
   backfill?: boolean;
   /** Path to a JSON price table (USD per million tokens by model id or vendor/prefix*). */
   prices?: string;
+  /** Ignore the built-in price table: only `--prices` entries price models. */
+  noDefaultPrices?: boolean;
   /** The owner's GitHub login: their web-app actions, labels and reviews are one person. */
   owner?: string;
   /** The owner's verified numeric GitHub user id for solo-mode review attribution. */
@@ -23,11 +25,12 @@ export interface UpArgs {
   app?: string;
   githubToken?: boolean;
   /**
-   * The forge agents work on (`--forge`, #94). Default GitHub. GitLab reads GITLAB_TOKEN and
-   * Forgejo FORGEJO_TOKEN; each works on the one `--repo`. `--forge-url` names the instance
-   * (GitLab defaults to gitlab.com; Forgejo needs it).
+   * The forge agents work on (`--forge`, #94, #103). Default GitHub. GitLab reads GITLAB_TOKEN,
+   * Forgejo FORGEJO_TOKEN, Bitbucket BITBUCKET_TOKEN and Azure DevOps AZURE_DEVOPS_TOKEN; each
+   * works on the one `--repo`. `--forge-url` names the instance (GitLab defaults to gitlab.com and
+   * Azure DevOps to dev.azure.com; Forgejo needs it; Bitbucket is Bitbucket Cloud only).
    */
-  forge?: "gitlab" | "forgejo";
+  forge?: "gitlab" | "forgejo" | "bitbucket" | "azure-devops";
   forgeUrl?: string;
   port: number;
   stateDir: string | undefined;
@@ -156,6 +159,11 @@ export function parseUpArgs(argv: readonly string[]): UpParsed {
         args.prices = v;
         break;
       }
+      case "--no-default-prices":
+        if (inline !== undefined)
+          return { ok: false, message: "--no-default-prices takes no value" };
+        args.noDefaultPrices = true;
+        break;
       case "--owner": {
         const v = value();
         if (!v || !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(v))
@@ -172,7 +180,13 @@ export function parseUpArgs(argv: readonly string[]): UpParsed {
       }
       case "--repo": {
         const v = value();
-        if (!v || !/^[\w.-]+\/[\w.-]+$/.test(v))
+        // Azure DevOps has a third part; which form fits is known once --forge is (repoError).
+        // A "." or ".." segment would move the forge requests, which carry the token.
+        if (
+          !v ||
+          !/^[\w.-]+(?:\/[\w.-]+){1,2}$/.test(v) ||
+          v.split("/").some((part) => part === "." || part === "..")
+        )
           return { ok: false, message: "--repo needs owner/name" };
         args.repos ??= [];
         args.repos.push(v);
@@ -184,8 +198,11 @@ export function parseUpArgs(argv: readonly string[]): UpParsed {
         break;
       case "--forge": {
         const v = value();
-        if (v !== "gitlab" && v !== "forgejo")
-          return { ok: false, message: "--forge expects gitlab or forgejo" };
+        if (v !== "gitlab" && v !== "forgejo" && v !== "bitbucket" && v !== "azure-devops")
+          return {
+            ok: false,
+            message: "--forge expects gitlab, forgejo, bitbucket or azure-devops",
+          };
         args.forge = v;
         break;
       }
@@ -336,13 +353,15 @@ export function parseUpArgs(argv: readonly string[]): UpParsed {
   const localError = localModeError(args);
   if (localError) return { ok: false, message: localError };
   if (args.githubToken && args.app) return { ok: false, message: "Choose --app or --github-token" };
-  const forgeError = forgeModeError(args);
+  const forgeError = repoError(args) ?? forgeModeError(args);
   if (forgeError) return { ok: false, message: forgeError };
   if ((args.repos || args.app || args.githubToken) && !args.verify && !args.agents)
     return { ok: false, message: "--repo, --app and --github-token require --verify or --agents" };
   if (args.devUnsafeLocalSandbox && !args.agents)
     return { ok: false, message: "--dev-unsafe-local-sandbox requires --agents" };
   if (args.prices && !args.agents) return { ok: false, message: "--prices requires --agents" };
+  if (args.noDefaultPrices && !args.agents)
+    return { ok: false, message: "--no-default-prices requires --agents" };
   if (args.hooksPort !== undefined && !args.agents)
     return { ok: false, message: "--hooks-port requires --agents" };
   if (args.previewPorts !== undefined && !args.agents)
@@ -434,7 +453,16 @@ export function parseUpArgs(argv: readonly string[]): UpParsed {
 }
 
 export const UP_USAGE_LINE =
-  "factory up [--port <n>] [--state-dir <dir>] [--web-dir <dir>] [--ready-json] [--parent-pid <pid>] [--demo | [--verify] [--agents [--local] [--max-agents <n>] [--owner <login>] [--owner-github-id <id>] [--prices <file>] [--hooks-port <n>] [--preview-ports <from-to>] [--dev-unsafe-local-sandbox] [--serve-workers [--node <id>] [--sync-socket <path>] [--tailnet-socket <path> [--sync-port <n>] [--data-plane-port <n>] [--web-port <n>]] [--https-port <n> --tls-cert <file> --tls-key <file> [--https-host <addr>] [--https-origin <url>]]]] [--repo owner/name]... [--app slug | --github-token | --forge gitlab|forgejo [--forge-url <url>]]]";
+  "factory up [--port <n>] [--state-dir <dir>] [--web-dir <dir>] [--ready-json] [--parent-pid <pid>] [--demo | [--verify] [--agents [--local] [--max-agents <n>] [--owner <login>] [--owner-github-id <id>] [--prices <file>] [--no-default-prices] [--hooks-port <n>] [--preview-ports <from-to>] [--dev-unsafe-local-sandbox] [--serve-workers [--node <id>] [--sync-socket <path>] [--tailnet-socket <path> [--sync-port <n>] [--data-plane-port <n>] [--web-port <n>]] [--https-port <n> --tls-cert <file> --tls-key <file> [--https-host <addr>] [--https-origin <url>]]]] [--repo owner/name]... [--app slug | --github-token | --forge gitlab|forgejo|bitbucket|azure-devops [--forge-url <url>]]]";
+
+/** `owner/name`, or `organization/project/repository` with `--forge azure-devops`. */
+export function repoError(args: UpArgs): string | undefined {
+  const azure = args.forge === "azure-devops";
+  if (args.repos?.some((repo) => repo.split("/").length !== (azure ? 3 : 2)))
+    return azure
+      ? "--forge azure-devops needs --repo organization/project/repository"
+      : "--repo needs owner/name";
+}
 
 export function forgeModeError(args: UpArgs): string | undefined {
   if (args.forgeUrl && !args.forge) return "--forge-url requires --forge";
@@ -443,10 +471,13 @@ export function forgeModeError(args: UpArgs): string | undefined {
   if (args.local) return "--forge works on a remote repository and cannot be combined with --local";
   if (args.verify) return "--verify polls GitHub and cannot be combined with --forge";
   if (args.app || args.githubToken)
-    return `--app and --github-token are GitHub's; --forge ${args.forge} reads ${args.forge === "gitlab" ? "GITLAB_TOKEN" : "FORGEJO_TOKEN"}`;
+    return `--app and --github-token are GitHub's; --forge ${args.forge} reads ${args.forge.toUpperCase().replace("-", "_")}_TOKEN`;
   if (args.serveWorkers) return "--forge cannot serve remote workers yet";
-  if (args.repos?.length !== 1) return `--forge ${args.forge} needs exactly one --repo owner/name`;
+  if (args.repos?.length !== 1)
+    return `--forge ${args.forge} needs exactly one --repo ${args.forge === "azure-devops" ? "organization/project/repository" : "owner/name"}`;
   if (args.forge === "forgejo" && !args.forgeUrl) return "--forge forgejo needs --forge-url";
+  if (args.forge === "bitbucket" && args.forgeUrl)
+    return "--forge bitbucket works on Bitbucket Cloud and takes no --forge-url";
 }
 
 export function localModeError(args: UpArgs): string | undefined {
@@ -477,15 +508,23 @@ up options:
   --max-agents <n>   Maximum concurrent agent runs across pools (default 2).
   --prices <file>    JSON price table mapping model ids or vendor/prefix* to USD per million
                      tokens (enables max_cost_usd caps in the model proxy and list-price
-                     estimates). Without a price for a model, runs keep the token cap.
+                     estimates). Its entries win over the built-in table for every model they
+                     price. Without a price for a model, runs keep the token cap.
+  --no-default-prices
+                     Ignore the built-in price table, so only --prices entries price models.
   --owner <login>    Your GitHub login, so your labels, reviews and web-app actions are one person.
   --owner-github-id <id>
                      Your numeric GitHub user id for solo-mode PR review attribution (optional;
                      otherwise resolved once and pinned in the state directory).
-  --hooks-port <n>   Listen for intake webhooks (Sentry, PagerDuty, Linear, Slack) on 127.0.0.1:<n>,
+  --hooks-port <n>   Listen for intake webhooks (Sentry, PagerDuty, Linear, Slack, Jira) on 127.0.0.1:<n>,
                      at /hooks/v1/<source id>. Each source's signing secret is in the credential
                      store as intake.<source id>.signing_secret (see factory.yaml's
-                     spec.integrations for Slack, Linear, the relay, MCP servers and web push).
+                     spec.integrations for Slack, Linear, Jira, the relay, MCP servers and web push).
+                     Jira Cloud admin webhooks need integrations.jira, a jira.issue source with
+                     filter.repo and filter.label or filter.labels, jira.email and jira.api_token,
+                     and one line in intake.<source id>.signing_secret. The public HTTPS URL Jira
+                     calls must use one of Atlassian's allowed ports; --hooks-port stays the
+                     loopback listener.
                      Slack webhook intake needs a second Slack app in the same workspace with
                      Socket Mode off. Its signing secret is intake.<source id>.signing_secret,
                      and its request URLs point at /hooks/v1/<source id>. It must use its own
@@ -528,7 +567,12 @@ up options:
   --forge gitlab     With --agents and one --repo group/project, work on GitLab instead of GitHub,
                      as the user of GITLAB_TOKEN. Merges and reverts are refused for now.
   --forge forgejo    The same for Forgejo, as the user of FORGEJO_TOKEN (needs --forge-url).
-  --forge-url <url>  The GitLab or Forgejo instance (GitLab's default https://gitlab.com).
+  --forge bitbucket  The same for Bitbucket Cloud (--repo workspace/repository), as the account
+                     of BITBUCKET_TOKEN, or BITBUCKET_BOT_UUID if the token can't read it.
+  --forge azure-devops  The same for Azure Repos (--repo organization/project/repository), as
+                     the user of the personal access token in AZURE_DEVOPS_TOKEN.
+  --forge-url <url>  The GitLab, Forgejo or Azure DevOps Server instance (GitLab's default
+                     https://gitlab.com, Azure DevOps' https://dev.azure.com).
   --demo             Serve demo verification runs from an in-memory store. Nothing is
                      written to the state directory.
   --ready-json       Once listening, also print one JSON line on stdout for programs that

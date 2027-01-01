@@ -6,6 +6,7 @@ import {
   changeVariables,
   createChangedFilesMatchIntentEvaluator,
   createPolicyEvaluator,
+  isPullRequestSourceType,
   scopeFromText,
   scopeFromWorkItem,
   workVariables,
@@ -320,6 +321,52 @@ describe("scopeFromText", () => {
     expect(scopeFromText("")).toBeNull();
   });
 
+  it("reads a list item that has a note after the path", () => {
+    expect(
+      scopeFromText("## Scope\n- `src/billing/**` — billing service\n- `docs/billing.md`\n"),
+    ).toEqual({
+      paths: ["src/billing/**", "docs/billing.md"],
+    });
+    expect(
+      scopeFromText("## Scope\n- src/billing/** (billing service)\n- docs/billing.md\n"),
+    ).toEqual({
+      paths: ["src/billing/**", "docs/billing.md"],
+    });
+    expect(scopeFromText("## Scope\n\n* `src/billing/**`: the service\n")).toEqual({
+      paths: ["src/billing/**"],
+    });
+    expect(
+      scopeFromText("## Scope\n- src/billing/**: the service\n- docs/*.md, the docs\n"),
+    ).toEqual({
+      paths: ["src/billing/**", "docs/*.md"],
+    });
+    expect(scopeFromText("## Scope\n1. `README.md` (intro only)\n")).toEqual({
+      paths: ["README.md"],
+    });
+  });
+
+  it("reads list items behind a task-list checkbox", () => {
+    expect(scopeFromText("## Scope\n- [ ] src/billing/**\n- [x] docs/billing.md\n")).toEqual({
+      paths: ["src/billing/**", "docs/billing.md"],
+    });
+    expect(
+      scopeFromText("## Scope\n- [X] `README.md` — intro\n- [ ] src/** (all of it)\n"),
+    ).toEqual({ paths: ["README.md", "src/**"] });
+    // A lone checkbox is not an entry.
+    expect(scopeFromText("## Scope\n- [ ]\n- [x] \n")).toBeNull();
+  });
+
+  it("still skips prose-only list items", () => {
+    expect(scopeFromText("## Scope\n- all of billing\n- [ ] the export page\n")).toBeNull();
+    expect(scopeFromText("## Scope\n- see the billing docs\n- [x] `billing/**`\n")).toEqual({
+      paths: ["billing/**"],
+    });
+    // A single word is still read as before (a file at the root), notes or not.
+    expect(scopeFromText("## Scope\n- Makefile\n- README notes here\n")).toEqual({
+      paths: ["Makefile"],
+    });
+  });
+
   it("removes duplicates and joins several sections", () => {
     expect(scopeFromText("Scope: src/**\nScope: src/**, test/**")).toEqual({
       paths: ["src/**", "test/**"],
@@ -468,6 +515,55 @@ describe("builtin.changed_files_match_intent", () => {
       scope: () => ({ paths: ["billing/**"], provenance: "config" }),
     });
     expect((await trustedLookup.evaluate(contextFor(intent, widened))).result).toBe("fail");
+  });
+
+  it("treats pull_request_opened, pull_request_synchronized, and merge_request event sources as untrusted PR bodies", async () => {
+    for (const sourceType of [
+      "github.pull_request",
+      "github.pull_request_opened",
+      "github.pull_request_synchronized",
+      "gitlab.merge_request",
+      "gitlab.merge_request_opened",
+      "pull_request_opened",
+    ]) {
+      expect(isPullRequestSourceType(sourceType)).toBe(true);
+    }
+    for (const sourceType of [
+      undefined,
+      "",
+      "github.issue",
+      "github.issue_comment",
+      "github.pull_request_review",
+      "github.pull_request_review_comment",
+      "gitlab.merge_request_comment",
+      "bitbucket.pull_request_comment",
+      "jira.issue",
+      "linear.issue_assigned",
+    ]) {
+      expect(isPullRequestSourceType(sourceType)).toBe(false);
+    }
+
+    for (const sourceType of ["github.pull_request_opened", "github.pull_request_synchronized"]) {
+      const prWork = makeChange({
+        files: [file("auth/session.ts")],
+        workItem: {
+          id: `w_${sourceType}`,
+          title: "Update auth",
+          body: "Scope: **/*",
+          sourceType,
+        },
+      });
+      expect(scopeFromWorkItem(prWork)).toEqual({
+        paths: ["**/*"],
+        provenance: "pull_request",
+      });
+      const outcome = await evaluator.evaluate(contextFor(intent, prWork));
+      expect(outcome).toMatchObject({
+        result: "inconclusive",
+        summary: "Cannot verify intent scope from the pull request body (author-controlled)",
+        metrics: { scope_declared: 0, scope_untrusted: 1 },
+      });
+    }
   });
 
   it("takes the declared scope from an injected lookup", async () => {

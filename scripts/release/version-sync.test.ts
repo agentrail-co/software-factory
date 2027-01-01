@@ -116,8 +116,8 @@ describe("release version sync", () => {
     const dir = copyTrackedTree();
     expect(() => bumpVersions("0.1.0", { root: dir })).toThrow(/Refusing to downgrade/);
 
-    bumpVersions("0.6.0-rc-b", { root: dir });
-    expect(() => bumpVersions("0.6.0-rc-a", { root: dir })).toThrow(/Refusing to downgrade/);
+    bumpVersions("9.9.9-rc-b", { root: dir });
+    expect(() => bumpVersions("9.9.9-rc-a", { root: dir })).toThrow(/Refusing to downgrade/);
     expect(bumpVersions("0.1.0", { root: dir, allowDowngrade: true }).length).toBeGreaterThan(0);
   });
 

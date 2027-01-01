@@ -61,6 +61,37 @@ const PULL_REQUEST: CelShape = fromValue({
   author: "",
 });
 
+/** What pull-request work intake binds as `pull_request` (`packages/intake/src/work.ts`). */
+const PULL_REQUEST_WORK: CelShape = fromValue({
+  number: 0,
+  title: "",
+  url: "",
+  labels: [""],
+  author: "",
+  draft: false,
+  base_ref: "",
+  base_sha: "",
+  head_ref: "",
+  head_sha: "",
+  is_fork: false,
+});
+
+function isPullRequestWorkSource(type: unknown): boolean {
+  return type === "github.pull_request_opened" || type === "github.pull_request_synchronized";
+}
+
+/** What Jira intake binds as `event` for a `jira.issue` source (`up-intake.ts`). */
+const JIRA_EVENT: CelShape = fromValue({
+  type: "",
+  source: "",
+  externalId: "",
+  issueId: "",
+  statusId: "",
+  title: "",
+  url: "",
+  labels: [""],
+});
+
 const runLevel = (): Shapes => ({
   work: work(),
   change: BUILTIN.change,
@@ -438,7 +469,19 @@ export function scopeAt(
         };
       } else if (section === "intake") {
         // Intake sees the inbound event and the work item it would create.
-        built = { shapes: { event: BUILTIN.event, work: work() }, hints: new Map() };
+        // Index raw `spec.intake.sources` so `extends` merging cannot shift source indices.
+        const intake = isRec(spec.intake) ? spec.intake : {};
+        const sources = Array.isArray(intake.sources) ? intake.sources : [];
+        const source = seg[2] === "sources" ? sources[Number(seg[3])] : undefined;
+        const sourceType = isRec(source) ? source.type : undefined;
+        built = {
+          shapes: {
+            event: sourceType === "jira.issue" ? JIRA_EVENT : BUILTIN.event,
+            work: work(),
+            ...(isPullRequestWorkSource(sourceType) ? { pull_request: PULL_REQUEST_WORK } : {}),
+          },
+          hints: new Map(),
+        };
       } else if (section === "stages") {
         const { id, field } = stageAt(data, path);
         built = stageScope(world, flow, id === undefined ? undefined : flow.stages.get(id), field);
@@ -464,13 +507,22 @@ export function scopeAt(
     case "Factory": {
       const intake = isRec(spec.intake) ? spec.intake : {};
       const sources = Array.isArray(intake.sources) ? intake.sources : [];
-      const source = seg[1] === "intake" ? sources[Number(seg[3])] : undefined;
+      const source =
+        seg[1] === "intake" && seg[2] === "sources" ? sources[Number(seg[3])] : undefined;
+      const sourceType = isRec(source) ? source.type : undefined;
       built =
         seg[1] !== "intake"
           ? { shapes: { work: work() }, hints: new Map() }
-          : isRec(source) && source.type === "github.pull_request"
+          : sourceType === "github.pull_request"
             ? { shapes: { event: BUILTIN.event, pr: PULL_REQUEST }, hints: new Map() }
-            : { shapes: { event: BUILTIN.event, work: work() }, hints: new Map() };
+            : isPullRequestWorkSource(sourceType)
+              ? {
+                  shapes: { event: BUILTIN.event, work: work(), pull_request: PULL_REQUEST_WORK },
+                  hints: new Map(),
+                }
+              : sourceType === "jira.issue"
+                ? { shapes: { event: JIRA_EVENT, work: work() }, hints: new Map() }
+                : { shapes: { event: BUILTIN.event, work: work() }, hints: new Map() };
       break;
     }
     case "ModelRouter":
