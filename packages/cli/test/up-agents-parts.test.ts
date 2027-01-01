@@ -1156,7 +1156,7 @@ describe("factory up --agents: stage failures on the console", () => {
     };
     const submitted = { kind: "submitted" as const, artifacts: [], usage: { costUsd: 0 } };
     const warnings: string[] = [];
-    const outcomes = [failed, submitted];
+    const outcomes = [failed, submitted, failed];
     const executor = reportFailures({ run: async () => outcomes.shift() ?? submitted }, (line) =>
       warnings.push(line),
     );
@@ -1167,5 +1167,14 @@ describe("factory up --agents: stage failures on the console", () => {
     expect(warnings).toEqual([
       "run run-1: stage triage#2 failed (sandbox_failed): can't create the sandbox: [31m Unable to find image",
     ]);
+    // A fanout branch in a loop names its iteration and branch, as factory run -f does.
+    const branch = {
+      runId: "run-1",
+      stage: { id: "implement", attempt: 1, iteration: 3, branch: "b2" },
+    };
+    await executor.run(branch as AgentStageRequest, hooks);
+    expect(warnings[1]).toBe(
+      "run run-1: stage implement#1 i3 b2 failed (sandbox_failed): can't create the sandbox: [31m Unable to find image",
+    );
   });
 });

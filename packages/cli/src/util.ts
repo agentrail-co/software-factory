@@ -1,3 +1,5 @@
+import type { StageInstance } from "@agentrail/contracts";
+
 export type Json = unknown;
 export type Rec = Record<string, unknown>;
 
@@ -11,6 +13,13 @@ export function oneLine(text: string): string {
     .replace(/[\p{Cc}\p{Cf}]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/** A stage attempt as printed, with a loop's iteration and a fanout's branch when present. */
+export function stageLabel(stage: StageInstance): string {
+  const iteration = stage.iteration === undefined ? "" : ` i${stage.iteration}`;
+  const branch = stage.branch === undefined ? "" : ` ${stage.branch}`;
+  return `${stage.id}#${stage.attempt}${iteration}${branch}`;
 }
 
 export function str(v: unknown): string | undefined {

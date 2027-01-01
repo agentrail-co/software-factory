@@ -28,7 +28,7 @@ import type {
 } from "@agentrail/workflow";
 import { type JudgeCatalog, type RunTokens, workflowModels } from "./up-model-proxy.ts";
 import type { AgentSandboxes } from "./up-sandboxes.ts";
-import { oneLine } from "./util.ts";
+import { oneLine, stageLabel } from "./util.ts";
 
 export type LaneExecutorOptions = {
   sandboxes: AgentSandboxes;
@@ -86,9 +86,7 @@ export function reportFailures(
       if (outcome.kind === "failed") {
         const { stage, runId } = request;
         const { code, message } = outcome.error;
-        warn(
-          `run ${runId}: stage ${stage.id}#${stage.attempt} failed (${code}): ${oneLine(message)}`,
-        );
+        warn(`run ${runId}: stage ${stageLabel(stage)} failed (${code}): ${oneLine(message)}`);
       }
       return outcome;
     },
