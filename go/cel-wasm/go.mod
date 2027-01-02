@@ -3,8 +3,8 @@ module agentrail.dev/cel-wasm
 go 1.27.4
 
 require (
-	cel.dev/cel-go v0.32.0
-	google.golang.org/protobuf v1.36.10
+	cel.dev/cel-go v0.33.5
+	google.golang.org/protobuf v1.36.12
 )
 
 require (
