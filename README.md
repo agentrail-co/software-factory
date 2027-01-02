@@ -49,6 +49,7 @@ All examples under [`examples/workflows/`](examples/workflows/) are validated in
 | Workflow | What it does | Primitives |
 | --- | --- | --- |
 | [**Verify-only PR gates**](examples/workflows/verify.pull-request.yaml) | Verify-only: run offline gates and check runs on PRs opened by *any* agent (Claude Code, Codex, Copilot, Cursor) or person via [GitHub Action](action/README.md) or `factory gate run` | Standalone `gate` stage |
+| [**Pull-request review agent**](examples/workflows/dev.review-pull-request.yaml) | Run a read-only review agent over pull-request heads (including forks) in full repository context with pinned base and head SHAs | PR intake + read-only `agent` stage |
 | [**Issue to merged PR**](examples/workflows/dev.issue-to-pr.yaml) | Triage → risk-gated plan review → sandboxed implementation → offline gates → exact-SHA approval → merge & post-merge watch | `agent`, `gate`, `approval`, `effect`, `verify_live`, CEL risk rules |
 | [**Parallel split-feature fan-out**](examples/workflows/dev.split-feature.yaml) | Partition a feature across parallel agent runs, integrate the branches, and verify the combined diff | `fanout` + `partitions` + `integrate` |
 | [**Performance optimization loop**](examples/workflows/perf.optimize.yaml) | Run multiple agent generations in parallel against deterministic benchmarks with Pareto selection until target or budget is met | `loop` + `fanout` + measurement runner |
@@ -274,7 +275,7 @@ Coming from Symphony, Attractor, or custom agent loops? Read [Moving from Sympho
 
 ## Project Status
 
-Software Factory is **pre-1.0** (version `0.5.0`). The `factory/v1beta1` configuration schemas may still evolve before freeze.
+Software Factory is **pre-1.0** (version `0.6.0`). The `factory/v1beta1` configuration schemas may still evolve before freeze.
 
 **Live verification status:** The full issue → agent → offline verifier → GitHub App Check Runs → human approval → merged PR loop has **not** yet been verified end-to-end with a real GitHub App (live agent execution through Draft PR creation has been exercised with a personal token, where separation of duties blocks self-approval). Slack, Linear, Sentry, PagerDuty, web push, MCP OAuth, OpenCode/Pi live runs, multi-attempt fanout, and multi-machine tailnet sync are covered by automated tests on recorded fixtures and fakes, not yet live services. See [`CHANGELOG.md`](CHANGELOG.md) for the complete status table.
 
