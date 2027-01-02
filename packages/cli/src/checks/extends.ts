@@ -9,6 +9,7 @@
 import {
   builtinTemplates,
   type Effective,
+  type ExtendsEntry,
   type ExtendsRef,
   findBaseIn,
   isListOp,
@@ -19,6 +20,7 @@ import {
 import { stringify } from "yaml";
 import type { Reporter } from "../report.ts";
 import { parseSource, typedData } from "../source.ts";
+import { isRec } from "../util.ts";
 import { type DocEntry, entriesOf, type Workspace } from "../workspace.ts";
 
 export type { Effective };
@@ -74,6 +76,49 @@ export function extendsBuiltin(ws: Workspace, entry: DocEntry): boolean {
   const ref = typeof ext === "string" ? parseExtends(ext) : undefined;
   const base = ref === undefined ? undefined : findBase(ws, ref);
   return base !== undefined && isBuiltin(base);
+}
+
+/** The templates that `stages` spawn, in loop bodies too. */
+function spawned(stages: unknown): unknown[] {
+  if (!Array.isArray(stages)) return [];
+  return stages.filter(isRec).flatMap((s) => {
+    if (s.kind === "loop") return spawned(s.body);
+    return s.kind === "spawn" ? [s.template] : [];
+  });
+}
+
+/**
+ * Whether compiling `documents` needs the built-in templates: a workflow extends one or, with its
+ * own `extends:` applied, spawns one, or an intake source names one. A reference resolves as
+ * `compile` resolves it: to that version, or to the highest when it gives none, among these
+ * workflows and the built-ins they don't shadow.
+ */
+export function needsBuiltins(documents: readonly { data: unknown }[]): boolean {
+  const ofKind = (kind: string) =>
+    documents.flatMap((d) => (isRec(d.data) && d.data.kind === kind ? [d.data] : []));
+  const own = ofKind("WorkflowTemplate").map((data) => ({
+    file: "",
+    name: isRec(data.metadata) ? (data.metadata.name as string | undefined) : undefined,
+    data,
+  }));
+  const shadowed = (b: DocEntry) =>
+    own.some((e) => e.name === b.name && versionOf(e) === versionOf(b));
+  const all = [...own, ...builtinEntries().filter((b) => !shadowed(b))];
+  const builtin = (named: unknown) => {
+    const ref = typeof named === "string" ? parseExtends(named) : undefined;
+    return ref !== undefined && findBaseIn(all, ref)?.file.startsWith("builtin:") === true;
+  };
+  const spec = ofKind("Factory")[0]?.spec;
+  const intake = isRec(spec) ? spec.intake : undefined;
+  const sources = isRec(intake) && Array.isArray(intake.sources) ? intake.sources : [];
+  // Problems in the merge are `compile`'s to report.
+  const effective = resolveExtendsIn<ExtendsEntry>(all, () => {});
+  return (
+    own.some(
+      (e) =>
+        builtin(e.data.extends) || spawned(effective.get(e)?.spec.stages).some((t) => builtin(t)),
+    ) || sources.some((s) => isRec(s) && builtin(s.workflow))
+  );
 }
 
 export function resolveExtends(
