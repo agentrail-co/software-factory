@@ -26,6 +26,7 @@ import {
   type ConfigTreeEntry,
   type ConfigTreeResponse,
   type FactoryEvent,
+  isWorktreeConfigFile,
   type Principal,
   type RiskTier,
   type Sha256,
@@ -138,7 +139,8 @@ const encoder = new TextEncoder();
 function factoryDocuments(merged: ReadonlyMap<string, string>): FactoryDocument[] {
   const docs: FactoryDocument[] = [];
   for (const [rel, content] of [...merged.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-    if (!/\.ya?ml$/i.test(rel) || NOT_CONFIG.has(rel.split("/")[0] ?? "")) continue;
+    if (!/\.ya?ml$/i.test(rel) || isWorktreeConfigFile(rel)) continue;
+    if (NOT_CONFIG.has(rel.split("/")[0] ?? "")) continue;
     let parsed: { data: unknown; typed: unknown };
     try {
       parsed = parseTypedYaml(content);

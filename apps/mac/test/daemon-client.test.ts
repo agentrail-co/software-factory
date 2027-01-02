@@ -35,6 +35,54 @@ describe("daemonRequest", () => {
       expect(daemonRequest({ ...create, profile })).toBeUndefined();
   });
 
+  it("maps T3 permission modes and prompts for Claude Code and Codex only", () => {
+    const base = { op: "sessions.create", repoRoot: "/r", mode: "local_byos" };
+    expect(
+      daemonRequest({
+        ...base,
+        profile: "claude-code",
+        permissionMode: "auto",
+        prompt: "-fix login",
+      })?.body,
+    ).toEqual({
+      command: ["claude", "--permission-mode", "auto", "--", "-fix login"],
+      repoRoot: "/r",
+      mode: "local_byos",
+      harness: "claude-code",
+      permissionMode: "auto",
+    });
+    expect(
+      daemonRequest({
+        ...base,
+        profile: "codex",
+        permissionMode: "full_access",
+        prompt: "ship it",
+      })?.body,
+    ).toEqual({
+      command: ["codex", "--dangerously-bypass-approvals-and-sandbox", "--", "ship it"],
+      repoRoot: "/r",
+      mode: "local_byos",
+      harness: "codex",
+      permissionMode: "full_access",
+    });
+    expect(
+      daemonRequest({ ...base, profile: "codex", permissionMode: "supervised" })?.body,
+    ).toMatchObject({
+      command: ["codex", "--sandbox", "read-only", "--ask-for-approval", "on-request"],
+    });
+    expect(
+      daemonRequest({ ...base, profile: "codex", permissionMode: "auto_accept_edits" })?.body,
+    ).toMatchObject({
+      command: ["codex", "--sandbox", "workspace-write", "--ask-for-approval", "on-request"],
+    });
+    // Profiles without permission modes reject permissionMode and prompt
+    expect(daemonRequest({ ...base, profile: "shell", permissionMode: "auto" })).toBeUndefined();
+    expect(daemonRequest({ ...base, profile: "shell", prompt: "echo hi" })).toBeUndefined();
+    expect(
+      daemonRequest({ ...base, profile: "claude-code", permissionMode: "bogus" }),
+    ).toBeUndefined();
+  });
+
   it("can't force a worktree's removal", () => {
     expect(daemonRequest({ op: "worktrees.remove", path: "/w", force: true })).toEqual({
       method: "DELETE",
@@ -44,6 +92,18 @@ describe("daemonRequest", () => {
   });
 
   it("encodes paths and refuses ids that would change the route", () => {
+    expect(daemonRequest({ op: "worktrees.pr.find", path: "/a b&x" })).toEqual({
+      method: "GET",
+      path: "/worktrees/pr?path=%2Fa+b%26x",
+    });
+    expect(daemonRequest({ op: "worktrees.pr.find" })).toBeUndefined();
+    expect(daemonRequest({ op: "worktrees.changes", path: "/w" })?.path).toBe(
+      "/worktrees/changes?path=%2Fw",
+    );
+    expect(daemonRequest({ op: "worktrees.diff", path: "/w", file: "a b&c" })?.path).toBe(
+      "/worktrees/diff?path=%2Fw&file=a+b%26c",
+    );
+    expect(daemonRequest({ op: "worktrees.diff", path: "/w", file: "../x" })).toBeUndefined();
     expect(daemonRequest({ op: "worktrees.list", repoRoot: "/a b&path=/c" })?.path).toBe(
       "/worktrees?repoRoot=%2Fa+b%26path%3D%2Fc",
     );

@@ -61,6 +61,7 @@ import {
   type SkillEntry,
   SkillsHooksStudio,
 } from "../vault/index.ts";
+import { ChangesPane } from "./ChangesPane.tsx";
 import { CodeDiffPane, ComparePane } from "./CodeDiffPane.tsx";
 import {
   type AgentrailDesktop,
@@ -76,10 +77,12 @@ import {
   createSession,
   createWorktree,
   demoHost,
+  removeSession,
   removeWorktree,
   sendFrame,
   type WorkspaceHost,
 } from "./host.ts";
+import { Icon, Menu } from "./Menu.tsx";
 import {
   activePane,
   activeTab,
@@ -113,6 +116,7 @@ import {
   updateTab,
   type WorkspaceSearch,
 } from "./model.ts";
+import { TaskBox } from "./TaskBox.tsx";
 import { TerminalPane } from "./TerminalPane.tsx";
 import { useWorkspace } from "./use-workspace.ts";
 import { WorktreeSidebar } from "./WorktreeSidebar.tsx";
@@ -204,6 +208,10 @@ function Workspace({
   const [sideOpen, setSideOpen] = useState(true);
   const [file, setFile] = useState<{ runId: string; path: string }>();
   const [tool, setTool] = useState<Tool>();
+  const [changesIn, setChangesIn] = useState<string>();
+  /** The task box is open over the panes, perhaps for one project. */
+  const [composing, setComposing] = useState<{ repo?: string; seq: number }>();
+  const composeSeq = useRef(0);
   const [launching, setLaunching] = useState(false);
   const [vaultAsks, setVaultAsks] = useState(0);
 
@@ -336,6 +344,7 @@ function Workspace({
   }, []);
 
   const open = (tab: PaneTab) => {
+    setComposing(undefined);
     setLayout((l) => openTab(l, tab));
     if (narrow) {
       setSideOpen(false);
@@ -344,19 +353,47 @@ function Workspace({
   };
   const openRun = (id: string, title?: string) =>
     open(chatTab(runs.data?.find((r) => r.id === id) ?? { id, title: title ?? id }));
+  // The demo's worktrees are made up, with no Git repository behind them
+  const showChanges =
+    host?.kind === "desktop"
+      ? (path: string) => {
+          setChangesIn(path);
+          setTool("changes");
+        }
+      : undefined;
+  const addRepo = async () => {
+    const result = await host?.repos.add();
+    if (result && !result.ok) toast.error("No project was added", { description: result.error });
+    else if (result?.ok) setComposing({ repo: result.value.root, seq: ++composeSeq.current });
+    reloadWorktrees();
+  };
+  const newTask = (repoRoot?: string) => {
+    setComposing({ ...(repoRoot ? { repo: repoRoot } : {}), seq: ++composeSeq.current });
+    if (narrow) {
+      setSideOpen(false);
+      setTool(undefined);
+    }
+  };
   const local = host && {
-    onAddRepo: async () => {
-      const result = await host.repos.add();
-      if (!result.ok) toast.error("No repository was added", { description: result.error });
-      reloadWorktrees();
-    },
-    onAllowDirectLocal: async (root: string) => {
-      await host.repos.allowDirectLocal(root);
-      reloadWorktrees();
-    },
-    onCreateWorktree: async (request: { repoRoot: string; branch: string; baseRef?: string }) => {
-      const result = await createWorktree(host, request);
-      reloadWorktrees();
+    ...(showChanges ? { onOpenChanges: showChanges } : {}),
+    onAddRepo: () => void addRepo(),
+    onNewTask: newTask,
+    onTerminal: async (group: { root?: string; directLocal: boolean }, worktreePath: string) => {
+      const repoRoot = group.root ?? "";
+      if (!group.directLocal) {
+        const allowed = await host.repos.allowDirectLocal(repoRoot);
+        reloadWorktrees();
+        if (!allowed.ok) return allowed;
+      }
+      const result = await createSession(host, {
+        profile: "shell",
+        repoRoot,
+        worktreePath,
+        mode: "local_byos",
+        title: "Terminal",
+      });
+      if (result.ok) open(sessionTab(result.value));
+      reloadSessions();
       return result;
     },
     onRemoveWorktree: async (path: string) => {
@@ -364,9 +401,21 @@ function Workspace({
       reloadWorktrees();
       return result;
     },
-    onLaunch: async (input: Parameters<typeof createSession>[1]) => {
-      const result = await createSession(host, input);
-      if (result.ok) open(sessionTab(result.value));
+    onRemoveSession: async (id: string) => {
+      const result = await removeSession(host, id);
+      if (result.ok) {
+        setLayout((currentLayout) => {
+          let next = currentLayout;
+          for (const pane of panes(currentLayout.root)) {
+            for (const tab of pane.tabs) {
+              if (tab.content.kind === "session" && tab.content.sessionId === id) {
+                next = closeTab(next, tab.id);
+              }
+            }
+          }
+          return next;
+        });
+      }
       reloadSessions();
       return result;
     },
@@ -417,6 +466,7 @@ function Workspace({
             onMode={(mode) => setLayout((l) => setMode(l, tab.id, mode))}
             active={pane.id === layout.activePaneId}
             onChanged={reloadSessions}
+            {...(showChanges ? { onChanges: () => showChanges(session.worktreePath) } : {})}
           />
         );
       return (
@@ -494,9 +544,47 @@ function Workspace({
     />
   );
 
+  // With nothing open, the first thing to do is to start something
+  const empty = panes(layout.root).every((p) => p.tabs.length === 0);
+  const main =
+    host && (composing || empty) ? (
+      <TaskBox
+        host={host}
+        repos={data.repos}
+        repo={composing?.repo}
+        repoSeq={composing?.seq}
+        onAddRepo={() => void addRepo()}
+        onStarted={(session) => {
+          open(sessionTab(session));
+          reloadSessions();
+          reloadWorktrees();
+        }}
+      />
+    ) : (
+      tree
+    );
+
   const close = () => setTool(undefined);
+  const changesSessions = sessions.filter((s) => s.worktreePath === changesIn);
   const docked =
-    tool === "preview" ? (
+    tool === "changes" && host && changesIn ? (
+      <ToolPane title="Changes" onClose={close}>
+        <ChangesPane
+          key={changesIn}
+          host={host}
+          path={changesIn}
+          activity={JSON.stringify([
+            data.statuses.get(changesIn),
+            changesSessions.map((s) => s.status),
+          ])}
+          working={
+            changesSessions.find((s) => s.harness && ["starting", "running"].includes(s.status))
+              ?.title
+          }
+          onChanged={reloadWorktrees}
+        />
+      </ToolPane>
+    ) : tool === "preview" ? (
       <PreviewTool
         client={client}
         {...(shownRun ? { run: shownRun } : {})}
@@ -541,15 +629,18 @@ function Workspace({
       />
     ) : undefined;
 
+  const alone = windowId !== "main" && panes(layout.root).flatMap((p) => p.tabs).length <= 1;
   return (
     <div className="ws" data-testid="workspace">
       <style href="ws-tools" precedence="default">
         {toolCss}
       </style>
       <header className="ws-bar">
-        <Button
-          size="sm"
-          variant="ghost"
+        <button
+          type="button"
+          className="ws-icon-button"
+          aria-label="Tasks"
+          title="Tasks"
           aria-expanded={sideOpen && !(narrow && tool)}
           onClick={() => {
             // A narrow window shows one thing at a time
@@ -557,22 +648,10 @@ function Workspace({
             if (narrow) setTool(undefined);
           }}
         >
-          Worktrees
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => setFinding(true)}>
-          Open file…
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => open(compareTab())}>
-          Compare attempts
-        </Button>
-        <WorkspaceTools
-          tool={tool}
-          onTool={(next) => (next === "vault" ? command("vault") : setTool(next))}
-          onLaunch={() => setLaunching(true)}
-        />
-        <span className="ws-grow" />
+          <Icon name="sidebar" />
+        </button>
         {host?.kind === "demo" && (
-          <Badge tone="warning" title="These sessions and worktrees are made up. Nothing runs.">
+          <Badge tone="warning" title="These tasks and worktrees are made up. Nothing runs.">
             Demo
           </Badge>
         )}
@@ -581,27 +660,21 @@ function Workspace({
             Terminals are unavailable: {data.problem}
           </span>
         )}
-        <Button size="sm" variant="ghost" onClick={() => command("split-right")}>
-          Split right
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => command("split-down")}>
-          Split down
-        </Button>
-        {desktop && current && (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              if (windowId === "main" || panes(layout.root).flatMap((p) => p.tabs).length > 1)
-                void tearOff(current.id, { x: window.screenX + 80, y: window.screenY + 80 });
-              else void dock(current.id);
-            }}
-          >
-            {windowId === "main" || panes(layout.root).flatMap((p) => p.tabs).length > 1
-              ? "Move tab to new window"
-              : "Move back to main window"}
-          </Button>
-        )}
+        <span className="ws-grow" />
+        <WorkspaceTools
+          tool={tool}
+          onTool={(next) => (next === "vault" ? command("vault") : setTool(next))}
+          onPick={(id) => {
+            if (id === "file") setFinding(true);
+            else if (id === "compare") open(compareTab());
+            else if (id === "fleet-new") setLaunching(true);
+            else if (id === "window" && current) {
+              if (alone) void dock(current.id);
+              else void tearOff(current.id, { x: window.screenX + 80, y: window.screenY + 80 });
+            } else command(id);
+          }}
+          {...(desktop && current ? { window: alone ? "back" : "out" } : {})}
+        />
       </header>
       {search.host && (
         <p className="ws-code__note" role="status">
@@ -616,7 +689,7 @@ function Workspace({
           ) : sideOpen ? (
             sidebar
           ) : (
-            tree
+            main
           )
         ) : (
           <ResizablePanelGroup direction="horizontal">
@@ -626,12 +699,18 @@ function Workspace({
               </ResizablePanel>
             )}
             {sideOpen && <ResizableHandle aria-label="Resize the sidebar" />}
-            <ResizablePanel id="ws-main" defaultSize={76}>
-              {tree}
+            <ResizablePanel id="ws-main" defaultSize={76} minSize={30}>
+              {main}
             </ResizablePanel>
             {docked && <ResizableHandle aria-label="Resize the tool" />}
             {docked && (
-              <ResizablePanel id="ws-tool" defaultSize={60} minSize={20} maxSize={75}>
+              <ResizablePanel
+                id="ws-tool"
+                key={tool === "changes" ? "changes" : "tool"}
+                defaultSize={tool === "changes" ? 36 : 60}
+                minSize={20}
+                maxSize={75}
+              >
                 {docked}
               </ResizablePanel>
             )}
@@ -869,7 +948,7 @@ function RunChat({ run, onDiff }: { run: RunDetail; onDiff: () => void }) {
 
 // ---- tools beside the panes -------------------------------------------------------------
 
-type Tool = "preview" | "fleet" | "vault" | "studio";
+type Tool = "changes" | "preview" | "fleet" | "vault" | "studio";
 
 const TOOLS: readonly { id: Tool; label: string; title: string }[] = [
   { id: "preview", label: "Preview", title: "Preview an app and comment on it in Design Mode" },
@@ -882,30 +961,50 @@ const TOOLS: readonly { id: Tool; label: string; title: string }[] = [
 export function WorkspaceTools({
   tool,
   onTool,
-  onLaunch,
+  onPick,
+  window: move,
 }: {
   tool?: Tool | undefined;
   onTool: (tool: Tool | undefined) => void;
-  onLaunch: () => void;
+  /** Everything that isn't a panel. */
+  onPick: (id: string) => void;
+  /** Whether this tab can move to a window of its own, or back. */
+  window?: "out" | "back";
 }) {
   return (
     <>
-      <Button size="sm" variant="ghost" aria-haspopup="dialog" onClick={onLaunch}>
-        Launch fleet…
-      </Button>
-      {TOOLS.map(({ id, label, title }) => (
-        <Button
-          key={id}
-          size="sm"
-          variant="ghost"
-          title={title}
-          aria-pressed={tool === id}
-          {...(id === "vault" ? { "aria-keyshortcuts": "Meta+Shift+F Control+Shift+F" } : {})}
-          onClick={() => onTool(tool === id ? undefined : id)}
-        >
-          {label}
-        </Button>
-      ))}
+      {tool && tool !== "changes" && (
+        <button type="button" className="ws-quiet" onClick={() => onTool(undefined)}>
+          Close {TOOLS.find((t) => t.id === tool)?.label.toLowerCase()}
+        </button>
+      )}
+      <Menu
+        label="More"
+        align="end"
+        onPick={(id) => {
+          const panel = TOOLS.find((t) => t.id === id);
+          if (panel) onTool(tool === panel.id ? undefined : panel.id);
+          else onPick(id);
+        }}
+        items={[
+          { id: "file", label: "Open file…", note: "⌘P" },
+          ...TOOLS.map(({ id, label, title }) => ({ id, label, note: title })),
+          { id: "fleet-new", label: "Launch fleet…", note: "One task, several agents" },
+          { id: "compare", label: "Compare attempts" },
+          { id: "split-right", label: "Split right" },
+          { id: "split-down", label: "Split down" },
+          ...(move
+            ? [
+                {
+                  id: "window",
+                  label: move === "out" ? "Move tab to new window" : "Move back to main window",
+                },
+              ]
+            : []),
+        ]}
+      >
+        <Icon name="more" />
+      </Menu>
     </>
   );
 }
@@ -1233,7 +1332,7 @@ function localRepo(repos: readonly RepoView[], named: string): RepoView | undefi
 export type FleetLaunch = { started: string[]; problems: string[]; note: string };
 
 /**
- * Starts each of a fleet's agents: a governed run through the factory, or a Direct Local session
+ * Starts each of a fleet's agents: a governed run through the factory, or a full access session
  * in a worktree of its own. When some started, what failed comes back beside them, so that nobody
  * launches the first ones twice. When none did, it throws.
  */
@@ -1249,11 +1348,11 @@ export async function launchFleet(input: {
     throw new Error("A Governed Sandbox run needs the repository as owner/name.");
   const repo = local.length > 0 && host && localRepo(await host.repos.list(), plan.repo);
   if (local.length > 0) {
-    if (!host) throw new Error("Direct Local agents start from the desktop app only.");
+    if (!host) throw new Error("Agents with full access start from the desktop app only.");
     if (!repo) throw new Error(`Add ${plan.repo} to the workspace first, or name its folder.`);
-    if (!repo.directLocal) throw new Error(`Allow Direct Local for ${repo.root} first.`);
+    if (!repo.directLocal) throw new Error(`Allow full access for ${repo.root} first.`);
     const none = local.find((v) => !PROFILE_OF[v.harness]);
-    if (none) throw new Error(`${none.label} can't run Direct Local from here.`);
+    if (none) throw new Error(`${none.label} can't run with full access from here.`);
   }
 
   const summary = (plan.prompt.split("\n").find((l) => l.trim()) ?? "Task").trim().slice(0, 120);

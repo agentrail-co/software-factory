@@ -10,6 +10,7 @@ import { request as httpRequest } from "node:http";
 import type {
   DaemonPtySessionView,
   DaemonSessionMode,
+  PermissionMode,
   PtyClientFrame,
   PtyServerFrame,
   WorktreeCommitRequest,
@@ -21,6 +22,7 @@ import type {
 } from "@agentrail/contracts";
 import {
   isClosedArray,
+  isPermissionMode,
   isPlainClosedRecord,
   isRepositoryRelativePath,
   parseWorktreeCommitRequest,
@@ -32,6 +34,24 @@ import { sseParser } from "./sse.ts";
 /** What a new terminal runs. The command behind each is the app's, not the page's. */
 export type LaunchProfile = "shell" | "claude-code" | "codex" | "opencode" | "gemini";
 
+/**
+ * What each permission mode is to each agent, as T3 Code maps them (MIT, see THIRD_PARTY.md):
+ * CodexAdapter.ts and ClaudeAdapter.ts at 7c850d1a. The agent's own sandbox and prompts enforce it.
+ */
+const PERMISSION_ARGS: Partial<Record<LaunchProfile, Record<PermissionMode, readonly string[]>>> = {
+  codex: {
+    supervised: ["--sandbox", "read-only", "--ask-for-approval", "on-request"],
+    auto_accept_edits: ["--sandbox", "workspace-write", "--ask-for-approval", "on-request"],
+    auto: ["--approve-for-me"],
+    full_access: ["--dangerously-bypass-approvals-and-sandbox"],
+  },
+  "claude-code": {
+    supervised: ["--permission-mode", "manual"],
+    auto_accept_edits: ["--permission-mode", "acceptEdits"],
+    auto: ["--permission-mode", "auto"],
+    full_access: ["--permission-mode", "bypassPermissions"],
+  },
+};
 const PROFILE_COMMANDS: Record<LaunchProfile, readonly string[]> = {
   shell: [], // The user's login shell; see `profileCommand`.
   "claude-code": ["claude"],
@@ -46,6 +66,9 @@ export type DaemonCall =
   | {
       op: "sessions.create";
       profile: LaunchProfile;
+      /** Both only for an agent that has permission modes. */
+      permissionMode?: PermissionMode;
+      prompt?: string;
       repoRoot: string;
       worktreePath?: string;
       mode?: DaemonSessionMode;
@@ -57,12 +80,14 @@ export type DaemonCall =
   | { op: "sessions.remove"; sessionId: string }
   | { op: "sessions.frame"; frame: PtyClientFrame }
   | { op: "repos.list" }
-  | { op: "worktrees.diff"; path: string; staged?: boolean }
+  | { op: "worktrees.changes"; path: string }
+  | { op: "worktrees.diff"; path: string; staged?: boolean; file?: string }
   | { op: "worktrees.stage" | "worktrees.unstage"; request: WorktreeStageRequest }
   | { op: "worktrees.commit"; request: WorktreeCommitRequest }
   | { op: "worktrees.gates"; request: WorktreeGateRunRequest }
   | { op: "worktrees.push"; request: WorktreePushRequest }
   | { op: "worktrees.pr"; request: WorktreeDraftPrRequest }
+  | { op: "worktrees.pr.find"; path: string }
   | { op: "worktrees.list"; repoRoot: string }
   | { op: "worktrees.status"; path: string }
   | { op: "worktrees.create"; request: WorktreeCreateRequest }
@@ -120,6 +145,15 @@ export function daemonRequest(
     case "sessions.create": {
       const profile = c.profile as LaunchProfile;
       const mode = c.mode === undefined ? "sandbox" : c.mode;
+      const { permissionMode, prompt } = c;
+      const modes = Object.hasOwn(PERMISSION_ARGS, profile) ? PERMISSION_ARGS[profile] : undefined;
+      if (permissionMode !== undefined && !(modes && isPermissionMode(permissionMode))) return;
+      if (prompt !== undefined && !(modes && text(16_384)(prompt))) return;
+      const args = [
+        ...(isPermissionMode(permissionMode) ? (modes?.[permissionMode] ?? []) : []),
+        // After "--" a task that starts with a dash is still a task
+        ...(prompt === undefined ? [] : ["--", String(prompt)]),
+      ];
       return when(
         typeof profile === "string" &&
           Object.hasOwn(PROFILE_COMMANDS, profile) &&
@@ -134,9 +168,12 @@ export function daemonRequest(
           method: "POST",
           path: "/sessions",
           body: {
-            command: Object.hasOwn(PROFILE_COMMANDS, profile) ? profileCommand(profile, env) : [],
+            command: Object.hasOwn(PROFILE_COMMANDS, profile)
+              ? [...profileCommand(profile, env), ...args]
+              : [],
             mode,
             ...pick(c, "repoRoot", "worktreePath", "title", "hostId", "cols", "rows"),
+            ...pick(c, "permissionMode"),
             ...(profile === "shell" ? {} : { harness: profile }),
           },
         },
@@ -154,8 +191,10 @@ export function daemonRequest(
       return { method: "GET", path: "/repos" };
     case "worktrees.diff": {
       if (!isPath(c.path) || !optional("staged", (v) => typeof v === "boolean")) return;
+      if (!optional("file", isRepositoryRelativePath)) return;
       const query = new URLSearchParams({ path: c.path as string });
       if (c.staged !== undefined) query.set("staged", String(c.staged));
+      if (c.file !== undefined) query.set("file", String(c.file));
       return { method: "GET", path: `/worktrees/diff?${query}` };
     }
     case "worktrees.stage":
@@ -192,9 +231,12 @@ export function daemonRequest(
     case "worktrees.push": {
       const body = c.request;
       if (
-        !isPlainClosedRecord(body, ["path"], ["remote", "setUpstream"]) ||
+        !isPlainClosedRecord(body, ["path"], ["remote", "setUpstream", "branch", "headSha"]) ||
         !isPath(body.path) ||
         ("remote" in body && !name(body.remote)) ||
+        ("branch" in body && !parseWorktreeCreateRequest({ repoRoot: "/", branch: body.branch })) ||
+        ("headSha" in body &&
+          (typeof body.headSha !== "string" || !/^[0-9a-f]{40,64}$/.test(body.headSha))) ||
         ("setUpstream" in body && typeof body.setUpstream !== "boolean")
       )
         return;
@@ -203,11 +245,20 @@ export function daemonRequest(
     case "worktrees.pr": {
       const body = c.request;
       if (
-        !isPlainClosedRecord(body, ["path", "title"], ["body", "baseRef"]) ||
+        !isPlainClosedRecord(
+          body,
+          ["path", "title"],
+          ["body", "baseRef", "branch", "headSha", "remote"],
+        ) ||
         !isPath(body.path) ||
         !text(65536)(body.title) ||
         ("body" in body && (typeof body.body !== "string" || body.body.includes("\0"))) ||
-        ("baseRef" in body && !parseWorktreeCreateRequest({ repoRoot: "/", branch: body.baseRef }))
+        ("baseRef" in body &&
+          !parseWorktreeCreateRequest({ repoRoot: "/", branch: body.baseRef })) ||
+        ("branch" in body && !parseWorktreeCreateRequest({ repoRoot: "/", branch: body.branch })) ||
+        ("headSha" in body &&
+          (typeof body.headSha !== "string" || !/^[0-9a-f]{40,64}$/.test(body.headSha))) ||
+        ("remote" in body && !name(body.remote))
       )
         return;
       return { method: "POST", path: "/worktrees/pr", body };
@@ -216,6 +267,16 @@ export function daemonRequest(
       return when(isPath(c.repoRoot), {
         method: "GET",
         path: `/worktrees?${new URLSearchParams({ repoRoot: String(c.repoRoot) })}`,
+      });
+    case "worktrees.changes":
+      return when(isPath(c.path), {
+        method: "GET",
+        path: `/worktrees/changes?${new URLSearchParams({ path: String(c.path) })}`,
+      });
+    case "worktrees.pr.find":
+      return when(isPath(c.path), {
+        method: "GET",
+        path: `/worktrees/pr?${new URLSearchParams({ path: String(c.path) })}`,
       });
     case "worktrees.status":
       return when(isPath(c.path), {

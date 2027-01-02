@@ -81,8 +81,15 @@ it("accepts legacy and signed-off commits without accepting hook consent from th
     { signoff: "true" },
     { signoff: undefined },
     { allowHooks: true },
+    { files: [] },
+    { files: ["../a"] },
+    { branch: "--force" },
+    // "Everything" and "only these" can't both be meant
+    { all: true, files: ["a"] },
   ])
     expect(parseWorktreeCommitRequest({ ...old, ...fields })).toBeUndefined();
+  const some = { ...old, files: ["a b", "dir/c"], branch: "topic" };
+  expect(parseWorktreeCommitRequest(some)).toEqual(some);
 });
 
 const reviewed = {

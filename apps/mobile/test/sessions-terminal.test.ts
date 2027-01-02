@@ -239,7 +239,7 @@ describe("unified session list", () => {
       const session = fromDesktopSession(view, host);
       expect(session).toMatchObject({ mode: display, trustTier });
       if (trustTier === "local_isolated_subscription")
-        expect(MODE_LABELS[session.mode]).toBe("Isolated subscription");
+        expect(MODE_LABELS[session.mode]).toBe("Local sandbox");
     }
   });
 
@@ -339,7 +339,7 @@ describe("a desktop session", () => {
     expect(confirmUser).toHaveBeenCalledTimes(1);
   });
 
-  it("sends nothing to a Direct Local terminal when the user can't be verified", async () => {
+  it("sends nothing to a full access terminal when the user can't be verified", async () => {
     const { detail, allow, writes } = await open(
       {},
       vi.fn(async () => false),

@@ -20,14 +20,18 @@ import {
 import { dirname, join, relative, resolve, sep } from "node:path";
 import {
   isBoundedText,
+  isGitSha,
   isRepositoryRelativePath,
   parseWorktreeCreateRequest,
   type ResourcesResponse,
+  type WorktreeChangesView,
+  type WorktreeCommitRequest,
   type WorktreeDiffView,
   type WorktreeDraftPrRequest,
   type WorktreeDraftPrResult,
   type WorktreeGitStatusView,
   type WorktreeHookConfig,
+  type WorktreePrView,
   type WorktreePushRequest,
   type WorktreePushResult,
   type WorktreeResourceView,
@@ -40,6 +44,7 @@ import {
 } from "@agentrail/sandbox/shared-caches";
 import { type CommandOutcome, runCommand } from "./exec.ts";
 import type { DaemonResult } from "./pty-manager.ts";
+import { createWorktreeChanges } from "./worktree-changes.ts";
 import { hooksDigest, parseWorktreeConfig, WORKTREE_CONFIG_PATH } from "./worktree-config.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
@@ -108,15 +113,20 @@ export interface WorktreeManager {
     options?: HookConsent & { /** Update from `origin` first. Default true. */ fetch?: boolean },
   ): Promise<DaemonResult<CreatedWorktree>>;
   getGitStatus(path: string): Promise<DaemonResult<WorktreeGitStatusView>>;
-  diff(path: string, staged: boolean): Promise<DaemonResult<WorktreeDiffView>>;
+  /** All tracked changes, or one file's, which may also be a file Git doesn't track yet. */
+  diff(path: string, staged: boolean, file?: string): Promise<DaemonResult<WorktreeDiffView>>;
+  getChanges(path: string): Promise<DaemonResult<WorktreeChangesView>>;
   push(input: WorktreePushRequest): Promise<DaemonResult<WorktreePushResult>>;
+  /** Opens a draft, or answers with the branch's open pull request when it already has one. */
   draftPr(input: WorktreeDraftPrRequest): Promise<DaemonResult<WorktreeDraftPrResult>>;
+  /** Asks the forge, so call it when someone looks, not on every poll. */
+  findPr(path: string): Promise<DaemonResult<WorktreePrView>>;
   stageFiles(path: string, files: readonly string[]): Promise<DaemonResult<null>>;
   unstageFiles(path: string, files: readonly string[]): Promise<DaemonResult<null>>;
-  /** Commits what is staged, or everything with `all`. */
+  /** Commits what is staged, everything with `all`, or only the given `files`. */
   commitWorktree(
     path: string,
-    input: { message: string; all?: boolean; signoff?: boolean } & Pick<HookConsent, "allowHooks">,
+    input: Omit<WorktreeCommitRequest, "path"> & Pick<HookConsent, "allowHooks">,
   ): Promise<DaemonResult<{ commit: string }>>;
   /** Refuses the main checkout, and work that would be lost unless `force` is true. */
   removeWorktree(
@@ -173,6 +183,48 @@ async function isWorktreeDirtySafe(path: string): Promise<boolean> {
 function problem(what: string, outcome: CommandOutcome): { ok: false; error: string } {
   const detail = outcome.timedOut ? "timed out" : outcome.stderr.trim() || outcome.stdout.trim();
   return fail(`${what}: ${detail.slice(0, 1_000) || `exit ${outcome.code}`}`);
+}
+
+/**
+ * Why a push was refused, in words that name what to do. What Git printed stays here: it can hold
+ * the remote's address, and an address can hold a password.
+ */
+function pushProblem(outcome: CommandOutcome, remote: string): { ok: false; error: string } {
+  const said = outcome.stderr;
+  const why = outcome.timedOut
+    ? "it took too long"
+    : /non-fast-forward|fetch first|stale info/i.test(said)
+      ? "the remote branch has commits this one doesn't. Pull them in first"
+      : /protected branch|GH006|GH013|hook declined/i.test(said)
+        ? "the remote's rules refused it"
+        : /Authentication failed|could not read (?:Username|Password)|terminal prompts disabled|Permission denied|403/i.test(
+              said,
+            )
+          ? `Git isn't signed in to ${remote}, or this account can't push there`
+          : /Could not resolve host|unable to access|Connection (?:refused|timed out|closed)/i.test(
+                said,
+              )
+            ? `${remote} can't be reached`
+            : "Git refused it. Push from a terminal to see why";
+  return fail(`could not push the branch: ${why}`);
+}
+
+/** The same for `gh`. */
+function ghProblem(what: string, outcome: CommandOutcome): { ok: false; error: string } {
+  const said = outcome.stderr;
+  const why = outcome.timedOut
+    ? "GitHub took too long to answer"
+    : outcome.code === undefined && /ENOENT/.test(said)
+      ? "the GitHub CLI (gh) isn't installed, or isn't on your PATH"
+      : // gh says this one with advice to run `gh auth login`, so it is read first
+        /none of the git remotes|no git remotes/i.test(said)
+        ? "this repository has no GitHub remote"
+        : /gh auth login|not logged in|HTTP 401/i.test(said)
+          ? "the GitHub CLI isn't signed in. Run `gh auth login`"
+          : /No commits between/i.test(said)
+            ? "this branch has no commits of its own yet"
+            : "GitHub refused it. Try `gh pr create` in a terminal to see why";
+  return fail(`${what}: ${why}`);
 }
 
 function realPath(path: string): string | undefined {
@@ -334,6 +386,71 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
       return;
     const head = await git(path, ["rev-parse", "--verify", `refs/heads/${branch}^{commit}`]);
     if (head.ok) return { branch, headSha: head.stdout.trim() };
+  }
+
+  const changes = createWorktreeChanges(git);
+
+  const gh = (cwd: string, args: readonly string[], stdin = "") =>
+    (options.runGh ?? runCommand)(["gh", ...args], {
+      cwd,
+      env: { ...gitEnv(), GH_PROMPT_DISABLED: "1" },
+      timeoutMs: GIT_TIMEOUT_MS,
+      stdin,
+    });
+
+  /** The remote Git itself would push this branch to. Undefined when that isn't a named one. */
+  async function pushRemote(path: string, branch: string): Promise<string | undefined> {
+    const remotes = (await git(path, ["remote"])).stdout.split("\n").filter(Boolean);
+    for (const key of [
+      `branch.${branch}.pushRemote`,
+      "remote.pushDefault",
+      `branch.${branch}.remote`,
+    ]) {
+      const name = (await git(path, ["config", "--get", key])).stdout.trim();
+      // A branch made from a local one tracks ".", this repository, which says nothing about pushing
+      if (name === "." && key.endsWith(".remote")) continue;
+      if (name) return remotes.includes(name) ? name : undefined;
+    }
+    return remotes.includes("origin") ? "origin" : remotes.length === 1 ? remotes[0] : undefined;
+  }
+
+  /**
+   * Where the branch goes and what is there, always under its own name. What it tracks is another
+   * question: a branch made from origin/main tracks that, and was never pushed.
+   */
+  async function publishTarget(
+    path: string,
+    branch: string,
+    headSha: string,
+  ): Promise<WorktreeChangesView["publish"]> {
+    if (/^(main|master)$/i.test(branch)) return null;
+    const remote = await pushRemote(path, branch);
+    if (!remote) return null;
+    const seen = await git(path, [
+      "rev-parse",
+      "--verify",
+      "--quiet",
+      `refs/remotes/${remote}/${branch}^{commit}`,
+    ]);
+    if (!seen.ok) return { remote, pushedSha: null, ahead: 0, behind: 0 };
+    const pushedSha = seen.stdout.trim();
+    const counts = await git(path, [
+      "rev-list",
+      "--left-right",
+      "--count",
+      `${pushedSha}...${headSha}`,
+    ]);
+    const [behind = 0, ahead = 0] = counts.stdout.trim().split(/\s+/).map(Number);
+    return { remote, pushedSha, ahead, behind };
+  }
+
+  /** Whose repository a remote is, read from its address. The address itself goes nowhere. */
+  async function repoOf(path: string, remote: string) {
+    const url = (await git(path, ["remote", "get-url", "--push", "--", remote])).stdout.trim();
+    // git@host:owner/name or scheme://host/owner/name. A folder on this computer has no owner.
+    const match =
+      /^(?:[\w.+-]+:\/\/[^/]+\/|[^/@:]+@[^/:]+:\/?)([^/:@]+)\/([^/]+?)(?:\.git)?\/?$/.exec(url);
+    return match?.[1] && match[2] ? { owner: match[1], name: match[2] } : undefined;
   }
 
   const manager: WorktreeManager = {
@@ -519,7 +636,8 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
       return { ok: true, value: parseGitStatus(outcome.stdout) };
     },
 
-    async diff(path, staged) {
+    async diff(path, staged, file) {
+      if (file !== undefined) return changes.fileDiff(path, file);
       const head = await git(path, ["rev-parse", "--verify", "--quiet", "HEAD"]);
       const headSha = head.ok ? head.stdout.trim() : null;
       const result = await git(path, [
@@ -547,14 +665,30 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
       };
     },
 
-    async push({ path, remote = "origin", setUpstream = false }) {
+    async getChanges(path) {
+      const read = await changes.read(path);
+      if (!read.ok) return read;
+      const { branch, headSha } = read.value;
+      const publish = branch && headSha ? await publishTarget(path, branch, headSha) : null;
+      return { ok: true, value: { path, ...read.value, publish } };
+    },
+
+    async push({ path, remote: asked, setUpstream = false, branch, headSha }) {
       const topic = await topicBranch(path);
-      if (!topic) return fail("push requires a topic branch with a commit");
+      if (branch !== undefined && topic?.branch !== branch)
+        return fail(`could not push: ${branch} is no longer checked out here`);
+      if (!topic)
+        return fail("could not push: main, master and a detached HEAD aren't pushed from here");
+      if (headSha !== undefined && topic.headSha !== headSha)
+        return fail("could not push: new commits were added since you reviewed this branch");
+      const remote = asked ?? (await pushRemote(path, topic.branch));
+      if (!remote)
+        return fail("could not push: this repository has no remote to push this branch to");
       if (
         !/^[a-zA-Z0-9_][a-zA-Z0-9._-]*$/.test(remote) ||
         !(await git(path, ["remote", "get-url", "--push", "--", remote])).ok
       )
-        return fail("unknown Git remote");
+        return fail(`could not push: this repository has no remote named ${remote}`);
       const ref = `refs/heads/${topic.branch}`;
       const result = await git(path, [
         "-c",
@@ -564,59 +698,134 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
         "push",
         "--no-force",
         "--no-recurse-submodules",
-        ...(setUpstream ? ["--set-upstream"] : []),
         "--",
         remote,
-        `${ref}:${ref}`,
+        `${topic.headSha}:${ref}`,
       ]);
-      if (!result.ok) return fail("could not push the branch");
+      if (!result.ok) return pushProblem(result, remote);
+      if (setUpstream) {
+        await git(path, ["config", `branch.${topic.branch}.remote`, remote]);
+        await git(path, ["config", `branch.${topic.branch}.merge`, ref]);
+      }
+      // Narrow fetch refspecs don't update refs/remotes/<remote>/<branch> on push; keep it in sync.
+      const updatedRef = await git(path, [
+        "update-ref",
+        `refs/remotes/${remote}/${topic.branch}`,
+        topic.headSha,
+      ]);
+      if (!updatedRef.ok)
+        return problem(
+          `pushed ${topic.branch} to ${remote}, but could not update local tracking ref`,
+          updatedRef,
+        );
       const current = await topicBranch(path);
       if (current?.branch !== topic.branch || current.headSha !== topic.headSha)
         return fail("branch changed during push");
       return { ok: true, value: { path, remote, ...topic } };
     },
 
-    async draftPr({ path, title, body = "", baseRef }) {
+    async draftPr({ path, title, body = "", baseRef, branch, headSha, remote: expectedRemote }) {
       const topic = await topicBranch(path);
-      if (!topic) return fail("draft PR requires a topic branch with a commit");
-      const [upstream, originRef] = await Promise.all([
-        git(path, ["rev-parse", "--verify", "--quiet", "@{u}"]),
-        git(path, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${topic.branch}`]),
-      ]);
-      const pushed =
-        (upstream.ok && upstream.stdout.trim() === topic.headSha) ||
-        (originRef.ok && originRef.stdout.trim() === topic.headSha);
-      if (!pushed) {
+      if (branch !== undefined && topic?.branch !== branch)
+        return fail(`could not open a pull request: ${branch} is no longer checked out here`);
+      if (!topic)
+        return fail("could not open a pull request: switch to a branch other than main first");
+      if (headSha !== undefined && topic.headSha !== headSha)
+        return fail(
+          "could not open a pull request: new commits were added since you reviewed this branch",
+        );
+      const target = await publishTarget(path, topic.branch, topic.headSha);
+      if (expectedRemote !== undefined && target?.remote !== expectedRemote)
+        return fail("could not open a pull request: the publish remote changed");
+      if (target?.pushedSha !== topic.headSha)
         return fail("push the current commit before opening a draft PR");
-      }
-      const result = await (options.runGh ?? runCommand)(
+      // A bare branch name means the repository the pull request goes to. From a fork, the
+      // branch is somewhere else, and has to be named with its owner.
+      const base = await gh(path, ["repo", "view", "--json", "nameWithOwner"]);
+      const into = base.ok && /"nameWithOwner":"([^"]+)"/.exec(base.stdout)?.[1];
+      if (!into) return ghProblem("could not open a pull request", base);
+      const from = await repoOf(path, target.remote);
+      const fork = from && `${from.owner}/${from.name}`.toLowerCase() !== into.toLowerCase();
+      const result = await gh(
+        path,
         [
-          "gh",
           "pr",
           "create",
           "--draft",
           "--head",
-          topic.branch,
+          fork ? `${from.owner}:${topic.branch}` : topic.branch,
           "--title",
           title,
           "--body-file",
           "-",
           ...(baseRef ? ["--base", baseRef] : []),
         ],
-        {
-          cwd: path,
-          env: { ...gitEnv(), GH_PROMPT_DISABLED: "1" },
-          timeoutMs: GIT_TIMEOUT_MS,
-          stdin: body,
-        },
+        body,
       );
+      if (!result.ok && /already exists/i.test(result.stderr)) {
+        const found = await manager.findPr(path);
+        if (found.ok && found.value.pr) {
+          const { number, url, headSha } = found.value.pr;
+          return { ok: true, value: { path, number, url, headSha } };
+        }
+      }
+      if (!result.ok) return ghProblem("could not open a pull request", result);
       const url = result.stdout.trim();
       const number = Number(
         /^https:\/\/[^\s/@]+\/[^\s/]+\/[^\s/]+\/pull\/([1-9]\d*)$/.exec(url)?.[1],
       );
-      if (!result.ok || !Number.isSafeInteger(number))
-        return fail("could not confirm draft pull request");
+      if (!Number.isSafeInteger(number)) return fail("could not confirm draft pull request");
       return { ok: true, value: { path, number, url, headSha: topic.headSha } };
+    },
+
+    async findPr(path) {
+      const none = { ok: true, value: { path, pr: null } } as const;
+      const topic = await topicBranch(path);
+      const target = topic && (await publishTarget(path, topic.branch, topic.headSha));
+      if (!topic || !target?.pushedSha) return none;
+      const from = await repoOf(path, target.remote);
+      const fields =
+        "number,url,state,headRefName,headRefOid,headRepositoryOwner,headRepository,isCrossRepository";
+      const result = await gh(path, [
+        "pr",
+        "list",
+        "--head",
+        topic.branch,
+        "--state",
+        "open",
+        "--limit",
+        "100",
+        "--json",
+        fields,
+      ]);
+      if (!result.ok) return ghProblem("could not look for a pull request", result);
+      let rows: unknown;
+      try {
+        rows = JSON.parse(result.stdout);
+      } catch {
+        return fail("could not look for a pull request: gh answered with something unexpected");
+      }
+      const same = (a: unknown, b: string) =>
+        typeof a === "string" && a.toLowerCase() === b.toLowerCase();
+      for (const row of Array.isArray(rows) ? rows : []) {
+        const { number, url, state, headRefOid: headSha } = row ?? {};
+        // `--head` knows only the branch's name, and anybody's fork can have one like it
+        const ours = from
+          ? same(row?.headRepositoryOwner?.login, from.owner) &&
+            same(row?.headRepository?.name, from.name)
+          : row?.isCrossRepository === false;
+        if (
+          ours &&
+          row.headRefName === topic.branch &&
+          Number.isSafeInteger(number) &&
+          typeof url === "string" &&
+          url.startsWith("https://") &&
+          typeof state === "string" &&
+          isGitSha(headSha)
+        )
+          return { ok: true, value: { path, pr: { number, url, state, headSha } } };
+      }
+      return none;
     },
 
     async stageFiles(path, files) {
@@ -633,8 +842,42 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
       return outcome.ok ? { ok: true, value: null } : problem("could not unstage", outcome);
     },
 
-    async commitWorktree(path, { message, all = false, signoff = false, allowHooks = false }) {
+    async commitWorktree(path, input) {
+      const {
+        message,
+        all = false,
+        signoff = false,
+        allowHooks = false,
+        files,
+        branch,
+        digests,
+      } = input;
       if (!isBoundedText(message, 65_536)) return fail("the commit message is empty or too long");
+      if (files) {
+        const made = await changes.commitFiles(
+          path,
+          {
+            message,
+            signoff,
+            files,
+            ...(branch === undefined ? {} : { branch }),
+            ...(digests === undefined ? {} : { digests }),
+          },
+          allowHooks,
+          (args, stdin) => git(path, ["commit", "--quiet", ...args], { allowHooks, stdin }),
+        );
+        if (!made.ok) return made;
+        const tip = await git(path, ["rev-parse", "HEAD"]);
+        return tip.ok
+          ? { ok: true, value: { commit: tip.stdout.trim() } }
+          : problem("could not read the new commit", tip);
+      }
+      if (branch !== undefined) {
+        const current = await git(path, ["symbolic-ref", "--short", "--quiet", "HEAD"]);
+        const actual = current.ok ? current.stdout.trim() : null;
+        if (actual !== branch)
+          return fail(`${branch} is no longer checked out here. Nothing was committed`);
+      }
       if (all) {
         const staged = await git(path, ["add", "--all"]);
         if (!staged.ok) return problem("could not stage", staged);

@@ -170,6 +170,10 @@ describe("pty manager", () => {
       ok: false,
       error: `this daemon can't start ${mode} sessions`,
     });
+    expect(manager.create({ ...base, mode: "sandbox" })).toEqual({
+      ok: false,
+      error: "the local sandbox isn't available in this version yet",
+    });
     expect(spawner.processes).toHaveLength(0);
   });
 

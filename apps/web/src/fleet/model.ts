@@ -318,7 +318,7 @@ export function buildFleetDispatchPlan(input: FleetDispatchInput): FleetDispatch
   const warnings: string[] = [];
   if (hasDirectLocal) {
     warnings.push(
-      "Direct Local (BYOS) is selected for one or more variants: the Rule of Two is NOT enforced. A worktree isolates files, not privileges; agents run on the host under your local CLI login.",
+      "Full access is selected for one or more variants: the Rule of Two is NOT enforced. Agents run on this computer as you, under your own CLI login; a worktree doesn't limit that.",
     );
   }
 

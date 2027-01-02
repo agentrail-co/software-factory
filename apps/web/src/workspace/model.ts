@@ -13,6 +13,7 @@ import type {
 } from "@agentrail/contracts";
 import { isFinal } from "../model/states.ts";
 import type { RunSummary } from "../model/types.ts";
+import { PERMISSIONS } from "./task.ts";
 
 // ---- split panes ------------------------------------------------------------------------
 
@@ -400,20 +401,23 @@ export function parseLayout(value: unknown): Layout {
 
 type Named = { label: string; detail: string };
 
-/** ADR-0033: what the host recorded about a session. The names are the ADR's, in full. */
+/**
+ * What an agent may touch, as the host recorded it (ADR-0033). This is never about where it works:
+ * a worktree is a folder with its own branch, and any of these can apply in one.
+ */
 export const TRUST_TEXT: Record<DaemonTrustTier, Named> = {
   governed: {
     label: "Governed Sandbox",
     detail: "Runs in an isolated sandbox with the limits of its run.",
   },
   local_isolated_subscription: {
-    label: "Local isolated subscription · outside Rule of Two",
+    label: "Local sandbox",
     detail:
-      "Runs on this computer with limited access to its files, and can see your CLI login. Not governed.",
+      "Can read and change files in its folder, but not your other files, and can't commit. It can see its own CLI login and use the internet, so give it only work you trust. It is outside the factory's Rule of Two.",
   },
   direct_local: {
-    label: "Direct local",
-    detail: "Runs on this computer as you, with your files, logins and network. Not a sandbox.",
+    label: "Full access",
+    detail: "Runs on this computer as you, with all your files, logins and network. Not a sandbox.",
   },
   cloud_microvm: {
     label: "Cloud MicroVM",
@@ -427,19 +431,29 @@ export const TRUST_TEXT: Record<DaemonTrustTier, Named> = {
  */
 export const MODE_TEXT: Record<DaemonSessionMode, Named> = {
   sandbox: {
-    label: "Sandbox · trust tier not recorded",
+    label: "Access not recorded",
     detail: "Started in a sandbox by an older version, which didn't record what kind.",
   },
   local_byos: {
-    label: "Direct Local",
-    detail: "Runs on this computer as you, with your files, logins and network. Not a sandbox.",
+    label: "Full access",
+    detail: "Runs on this computer as you, with all your files, logins and network. Not a sandbox.",
   },
   ssh: { label: "SSH host", detail: "Runs on another computer, with your account there." },
 };
 
-/** The badge of a session: its recorded tier, and only without one how it was started. */
-export const sessionTrust = (session: Pick<DaemonPtySessionView, "mode" | "trustTier">): Named =>
-  (session.trustTier && TRUST_TEXT[session.trustTier]) ?? MODE_TEXT[session.mode];
+/**
+ * What a session may do: the permission its agent was started with, else what the host recorded.
+ * A terminal and an agent from before permissions ran with everything the person can do.
+ */
+export const sessionTrust = (
+  session: Pick<DaemonPtySessionView, "mode" | "trustTier" | "permissionMode">,
+): Named => {
+  if (session.permissionMode) {
+    const { label, note } = PERMISSIONS[session.permissionMode];
+    return { label, detail: `${note} Runs on this computer as you, with your own login.` };
+  }
+  return (session.trustTier && TRUST_TEXT[session.trustTier]) ?? MODE_TEXT[session.mode];
+};
 
 export const STATUS_TEXT: Record<DaemonSessionStatus, string> = {
   starting: "Starting",
@@ -497,8 +511,6 @@ export type RepoGroup = {
   /** The checkout on this computer; absent for a repository only the factory's runs are in. */
   root?: string;
   directLocal: boolean;
-  /** How a new session starts here; see `launchMode`. */
-  launch: "sandbox" | "local_byos";
   worktrees: WorktreeRow[];
   /** Active runs that have no worktree here. */
   runs: RunSummary[];
@@ -551,19 +563,6 @@ function worktreeRow(
 }
 
 /**
- * How a session starts in a repository. Isolated wherever the host is known to offer it or the
- * owner hasn't allowed anything else; without isolation only where they did. The host may still
- * refuse an isolated start, and that refusal is never answered with a Direct Local one (ADR-0033).
- */
-export function launchMode(
-  repo: { directLocal: boolean },
-  sessions: readonly Pick<DaemonPtySessionView, "mode" | "trustTier">[],
-): "sandbox" | "local_byos" {
-  const isolates = sessions.some((s) => s.trustTier === "local_isolated_subscription");
-  return isolates || !repo.directLocal ? "sandbox" : "local_byos";
-}
-
-/**
  * Repositories with their worktrees and active runs. A run belongs to a checkout only when one
  * of its worktrees names it: two repositories can share a folder name.
  */
@@ -586,7 +585,6 @@ export function repoGroups(input: {
       name: baseName(root),
       root,
       directLocal,
-      launch: launchMode({ directLocal }, input.sessions),
       worktrees,
       runs: [],
     };
@@ -602,7 +600,6 @@ export function repoGroups(input: {
         key: repo,
         name: repo,
         directLocal: false,
-        launch: "sandbox",
         worktrees: [],
         runs: [],
       };

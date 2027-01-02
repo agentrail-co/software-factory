@@ -40,7 +40,7 @@ Capture this set using the seeded **App Review Demo Workspace** on release UI wi
 1. **Decision Inbox & Workspace Switcher** showing pending low-, medium-, and high-risk items with live status indicator and unread badge (and on iPad 13", Split View showing the Inbox list beside an open Run Review pane).
 2. **Run Diff Review & Gate Evidence** showing syntax-clear unified diff hunks, verification gate outcomes, and eligible low/medium-risk approval controls.
 3. **High-Risk Web Handoff** showing mobile approval disabled with the **Review & Approve in Web App** handoff button.
-4. **Live Sessions & Terminal** showing the Sessions tab or an active session's **Chat ↔ Terminal** toggle, execution mode badge (`Sandbox` / `Direct Local`), and terminal accessory bar.
+4. **Live Sessions & Terminal** showing the Sessions tab or an active session's **Chat ↔ Terminal** toggle, access badge (`Local sandbox` / `Supervised` / `Auto-accept edits` / `Auto` / `Full access`), and terminal accessory bar.
 5. **Runs, New Task & Insights** showing the Runs filter list with **New Task** sheet or Insights KPI tiles (`Total Runs`, `Pass Rate`, `Active Runs`, `Total Spend`).
 6. **Home Screen & Lock Screen Widgets (`Factory Pulse`)** showing iOS `systemSmall`/`systemMedium`/`systemLarge` widgets plus Lock Screen accessory widgets (`accessoryCircular`, `accessoryRectangular`, `accessoryInline`) with read-only counts and Refresh/Filter controls.
 7. **Dynamic Island & Lock Screen Live Activity** showing an opt-in followed run's stage progress, gate fraction, and elapsed time on the Lock Screen and Dynamic Island.

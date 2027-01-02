@@ -6,6 +6,12 @@ export type DaemonSessionStatus = "starting" | "running" | "waiting_input" | "id
 /** A sandbox may use local OS isolation, a container or a microVM. */
 export type DaemonSessionMode = "sandbox" | "local_byos" | "ssh";
 
+/** How much an agent does without asking. The names and meanings are T3 Code's. */
+export const PERMISSION_MODES = ["supervised", "auto_accept_edits", "auto", "full_access"] as const;
+export type PermissionMode = (typeof PERMISSION_MODES)[number];
+export const isPermissionMode = (value: unknown): value is PermissionMode =>
+  PERMISSION_MODES.some((mode) => mode === value);
+
 const trustTiers = [
   "governed",
   "local_isolated_subscription",
@@ -25,6 +31,8 @@ export type DaemonPtySessionView = {
   worktreePath: string;
   branch?: string;
   harness?: string;
+  /** What its agent was started to do without asking. */
+  permissionMode?: PermissionMode;
   mode: DaemonSessionMode;
   /** Reported by the host. Older sessions omit it, so never infer it from mode. */
   trustTier?: DaemonTrustTier;
@@ -128,27 +136,88 @@ export type WorktreeDiffView = {
 /** Shared by stage and unstage. Files are relative to the selected worktree. */
 export type WorktreeStageRequest = { path: string; files: string[] };
 export type WorktreeStageResult = { path: string; status: WorktreeGitStatusView };
+export type WorktreeChangeKind = "added" | "deleted" | "modified" | "type_changed";
+/** One file that differs, from HEAD to the index and from the index to the folder. */
+export type WorktreeChange = {
+  path: string;
+  staged?: WorktreeChangeKind;
+  unstaged?: WorktreeChangeKind;
+  /** Left by a merge. Neither side counts until someone resolves it. */
+  conflicted?: true;
+  /** A registered Git submodule; commit it in a terminal. */
+  submodule?: true;
+  /** Working-tree fingerprint at the time this snapshot was read. */
+  digest?: string;
+};
+/** What is uncommitted in a checkout, and where its branch is pushed. */
+export type WorktreeChangesView = {
+  path: string;
+  /** Null when HEAD is on no branch. */
+  branch: string | null;
+  /** Null before the first commit. */
+  headSha: GitSha | null;
+  files: WorktreeChange[];
+  /** Null when the branch can't be pushed, such as main. */
+  publish: {
+    remote: string;
+    /** The branch on that remote when it was last seen. Null: never pushed there. */
+    pushedSha: GitSha | null;
+    ahead: number;
+    behind: number;
+  } | null;
+};
 export type WorktreeCommitRequest = {
   path: string;
   message: string;
   all?: boolean;
   signoff?: boolean;
+  /** Commits these files as they are in the folder, and nothing else, whatever is staged. */
+  files?: string[];
+  /** Refused when another branch is checked out by now. */
+  branch?: string;
+  /** Reviewed working-tree digests for `files`. Refused if any file changed since review. */
+  digests?: Record<string, string>;
 };
-export type WorktreePushRequest = { path: string; remote?: string; setUpstream?: boolean };
+export type WorktreePushRequest = {
+  path: string;
+  remote?: string;
+  setUpstream?: boolean;
+  /** Refused when another branch is checked out by now. */
+  branch?: string;
+  /** Refused when HEAD moved since review; pushes this exact commit. */
+  headSha?: GitSha;
+};
 export type WorktreePushResult = { path: string; remote: string; branch: string; headSha: GitSha };
 export type WorktreeDraftPrRequest = {
   path: string;
   title: string;
   body?: string;
   baseRef?: string;
+  /** Refused when another branch, commit, or remote is active by now. */
+  branch?: string;
+  headSha?: GitSha;
+  remote?: string;
 };
 export type WorktreeDraftPrResult = { path: string; number: number; url: string; headSha: GitSha };
+/** The open pull request of the checkout's branch, as the forge knows it. */
+export type WorktreePrView = {
+  path: string;
+  /** `headSha` is the commit the pull request is at, which can be behind this checkout. */
+  pr: { number: number; url: string; state: string; headSha: GitSha } | null;
+};
 export type WorktreeGateRunRequest = { path: string; gates?: string[] };
 export type WorktreeGateRunResult = { path: string; headSha: GitSha; gates: GateRow[] };
 
 /** Hook consent is always a host decision. */
 export function parseWorktreeCommitRequest(value: unknown): WorktreeCommitRequest | undefined {
-  if (!isPlainClosedRecord(value, ["path", "message"], ["all", "signoff"])) return;
+  if (
+    !isPlainClosedRecord(
+      value,
+      ["path", "message"],
+      ["all", "signoff", "files", "branch", "digests"],
+    )
+  )
+    return;
   const { path, message } = value;
   if (
     !isBoundedText(path, 4096) ||
@@ -163,6 +232,33 @@ export function parseWorktreeCommitRequest(value: unknown): WorktreeCommitReques
     if (typeof value[key] !== "boolean") return;
     request[key] = value[key];
   }
+  const { files, branch, digests } = value;
+  if (Object.hasOwn(value, "files")) {
+    if (!isClosedArray(files, 100_000, isRepositoryRelativePath) || !files.length || request.all)
+      return;
+    request.files = files;
+  }
+  if (Object.hasOwn(value, "branch")) {
+    if (!isRef(branch)) return;
+    request.branch = branch;
+  }
+  if (Object.hasOwn(value, "digests")) {
+    if (!request.files || !digests || typeof digests !== "object" || Array.isArray(digests)) return;
+    const keys = Object.keys(digests);
+    if (keys.length > 100_000 || !isPlainClosedRecord(digests, keys)) return;
+    const parsed: Record<string, string> = Object.create(null);
+    for (const key of keys) {
+      const digest = (digests as Record<string, unknown>)[key];
+      if (
+        !isRepositoryRelativePath(key) ||
+        typeof digest !== "string" ||
+        !/^(?:[0-9a-f]{64}|deleted|dir)$/.test(digest)
+      )
+        return;
+      parsed[key] = digest;
+    }
+    request.digests = parsed;
+  }
   return request;
 }
 
@@ -175,6 +271,15 @@ export type WorktreeCreateRequest = {
   sparsePaths?: string[];
   copyCaches?: boolean;
 };
+
+/**
+ * What a new worktree needs, kept beside the factory's configuration. The workspace daemon reads
+ * it. It is not a factory document, so whatever reads those leaves it out.
+ */
+export const WORKTREE_CONFIG_FILE = "worktree.yaml";
+/** `rel` is relative to `.factory/`. Case differs on a disk that ignores it. */
+export const isWorktreeConfigFile = (rel: string): boolean =>
+  rel.toLowerCase() === WORKTREE_CONFIG_FILE;
 
 export type WorktreeHookConfig = {
   postCreate?: string[];

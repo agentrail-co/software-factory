@@ -47,11 +47,19 @@ When running via the local workspace daemon (`factoryd`, see [ADR-0030](decision
 | **Rule of Two** | Enforced by architecture | **Not enforced** |
 | **Factory apply / merge** | Allowed after mandatory gates and human approval | Only after submitting the commit to governed verification |
 
+**Where an agent works and what it can access are separate choices.** A worktree is a folder with its own branch. Access is picked when an agent starts, in any folder, and the apps name it by what the agent can reach:
+
+| In the apps | Recorded by `factoryd` as | What it means |
+| --- | --- | --- |
+| **Local sandbox** | `local_isolated_subscription` ([ADR-0033](decisions/0033-local-isolated-subscription-tier.md)) | An OS sandbox limits the agent to its folder. It sees its own CLI login and can use the internet, so it is outside the Rule of Two |
+| **Full access** | `direct_local`, called Direct Local in this document | Runs as the user |
+| **Governed Sandbox** | `governed` | A factory run with the limits above |
+
 Key guardrails for Direct Local (`local_byos`):
 
-- **A worktree isolates files, not privileges.** Neither the Desktop shell nor the Mobile app may describe Direct Local as sandboxed.
+- **A worktree isolates files, not privileges.** Neither the Desktop shell nor the Mobile app may describe Direct Local as sandboxed, or a worktree as limiting access.
 - **Explicit per-repository opt-in:** Direct Local must be enabled per repository in `factoryd`. Workflows, deep links, and paired phones cannot select it, and a governed run never falls back to Direct Local.
-- **Always visibly badged:** Desktop tabs, runs, the menu bar, and the Mobile UI display the authoritative execution mode badge (`Sandbox` vs. `Direct Local`) recorded by `factoryd`, never trusted from client input. (Note: `factory up --agents --local` remains a **Governed Sandbox** mode that skips only GitHub; the UI always spells out **Direct Local** in full to avoid confusion.)
+- **Always visibly badged:** Desktop tabs, runs, the menu bar, and the Mobile UI display the permission mode or execution tier recorded by `factoryd` (`Governed Sandbox`, `Local sandbox`, or the agent's permission mode: `Supervised`, `Auto-accept edits`, `Auto`, `Full access`), never trusted from client input. (Note: `factory up --agents --local` remains a **Governed Sandbox** mode that skips only GitHub.)
 - **No credential scraping:** `factoryd` invokes the user's own agent CLI under the user's own login without reading, copying, proxying, or sharing subscription credentials.
 - **Protected mobile terminal input:** Terminal input from a paired phone is off by default on the desktop; on a Direct Local session it additionally requires per-session biometric or device passcode confirmation (Face ID / Touch ID / passcode).
 - **Optional offline gate verification before PR creation:** Users can run `factory gate run --base <rev>` (using its default `--isolation docker` `--network=none` verifier) to obtain independent offline gate evidence before opening a PR. Running `factory gate run --isolation local` executes on the host without isolation and is never labeled "offline verified".

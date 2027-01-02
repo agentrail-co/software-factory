@@ -99,6 +99,7 @@ import {
   watchInbox,
 } from "../src/index.ts";
 import { recentWorktrees, registerRepository } from "../src/repositories.ts";
+import { commandPath } from "../src/shell-path.ts";
 import { replaceableEngine } from "../src/supervisor.ts";
 import { desktopWindows, displays, guardPages, signInHidden } from "./desktop-windows.ts";
 import { prepareInstall } from "./install-update.ts";
@@ -258,15 +259,10 @@ function locateFactory(): { command: string[]; webDir?: string } {
 }
 const factory = locateFactory();
 
-const childEnv = () => {
-  const {
-    AGENTRAIL_DEMO: _d,
-    AGENTRAIL_MAC_ARGS: _a,
-    ELECTRON_RUN_AS_NODE: _e,
-    ...env
-  } = process.env;
-  return env;
-};
+/** For both background processes. One object, so the PATH that `main` finds reaches each start. */
+const childEnv: Record<string, string | undefined> = { ...process.env };
+for (const own of ["AGENTRAIL_DEMO", "AGENTRAIL_MAC_ARGS", "ELECTRON_RUN_AS_NODE"])
+  delete childEnv[own];
 
 // The daemon works only in repositories listed here, and reads the file on every request.
 const repos = (): RepoView[] => {
@@ -319,7 +315,7 @@ function supervisor(
           },
         }
       : {}),
-    env: childEnv(),
+    env: childEnv,
     spawn: nodeSpawn,
     log: (line) => log.write(line),
     onStatus,
@@ -362,7 +358,7 @@ const DAEMON_ACCOUNT = "factoryd";
 const daemon = superviseDaemon({
   command: factory.command,
   args: ["--state-dir", join(support, "daemon"), "--repos-file", join(support, "repos.json")],
-  env: childEnv(),
+  env: childEnv,
   cwd: homedir(),
   spawn: detachedSpawn({ logPath: join(logs, "factoryd.log") }),
   memory: {
@@ -1048,21 +1044,21 @@ async function allowDirectLocal(root: unknown): Promise<BridgeResult> {
   if (repo.directLocal) return { ok: true, value: undefined };
   const { response } = await dialog.showMessageBox({
     type: "warning",
-    message: `Allow Direct Local in ${repo.root}?`,
+    message: `Let agents work in ${repo.root}?`,
     detail:
-      "Agents and commands started in Direct Local run on this computer as you. They can read every file and login your account can, and use the network. A worktree separates files; it is not a sandbox.",
-    buttons: ["Cancel", "Allow Direct Local"],
+      "Claude Code, Codex and terminals you start here run on this computer as you, with your own logins. Each task has a permission: Supervised, Auto-accept edits, Auto or Full access. With Full access, and in a terminal, nothing asks first: they can read and change every file and use every login your account can.",
+    buttons: ["Cancel", "Allow"],
     defaultId: 0,
     cancelId: 0,
   });
-  if (response !== 1) return { ok: false, error: "Direct Local was not allowed" };
+  if (response !== 1) return { ok: false, error: "Agents were not allowed in this repository" };
   if (
     !writeJson(
       "repos.json",
       repos().map((r) => (r.root === repo.root ? { ...r, directLocal: true } : r)),
     )
   )
-    return { ok: false, error: "Could not save Direct Local consent" };
+    return { ok: false, error: "Could not save that choice" };
   return { ok: true, value: undefined };
 }
 
@@ -1504,6 +1500,11 @@ async function main() {
     () => pagesOrigin,
     () => workspaceOrigin,
   );
+  // Opened from Finder or the Dock, the app has none of the PATH a terminal has, and the background
+  // processes could not find git, gh, codex or claude. Before anything a person can click, since
+  // adding a repository starts one of them.
+  const path = await commandPath(process.env, homedir());
+  if (path) childEnv.PATH = path;
   listen();
   Menu.setApplicationMenu(applicationMenu());
   tray = new Tray(MAC ? nativeImage.createEmpty() : page("tray.png"));

@@ -148,7 +148,7 @@ Quitting the app leaves the daemon running. The menu bar says so, and offers **S
 - We start the user's own CLI under the user's own login. We don't read, copy, proxy or share its subscription credentials.
 - `factory gate run` is offline only with its default `--isolation docker`. `--isolation local` runs gates on the host with no isolation, so the UI must not call that result "offline verified".
 - **A worktree isolates files, not privileges.** The UI must not describe Direct Local as sandboxed.
-- The existing `factory up --agents --local` flag is *governed*: it uses the sandbox and skips only GitHub. The UI says "Direct Local" in full to avoid confusing the two.
+- The existing `factory up --agents --local` flag is *governed*: it uses the sandbox and skips only GitHub. The apps call Direct Local **Full access** (amended 2027-01-02, see [the security model](../security-model.md)), and choosing it is separate from creating a worktree.
 
 ### Conditions
 

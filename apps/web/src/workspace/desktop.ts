@@ -6,8 +6,10 @@
 import type {
   DaemonRepoView,
   DaemonSessionMode,
+  PermissionMode,
   PtyClientFrame,
   PtyServerFrame,
+  WorktreeChangesView,
   WorktreeCommitRequest,
   WorktreeCreateRequest,
   WorktreeDiffView,
@@ -15,6 +17,7 @@ import type {
   WorktreeDraftPrResult,
   WorktreeGateRunRequest,
   WorktreeGateRunResult,
+  WorktreePrView,
   WorktreePushRequest,
   WorktreePushResult,
   WorktreeStageRequest,
@@ -39,6 +42,9 @@ export type DaemonCall =
   | {
       op: "sessions.create";
       profile: LaunchProfile;
+      /** Both only for an agent that has permission modes: Claude Code and Codex. */
+      permissionMode?: PermissionMode;
+      prompt?: string;
       repoRoot: string;
       worktreePath?: string;
       mode: DaemonSessionMode;
@@ -55,16 +61,20 @@ export type DaemonCall =
 /** Reading and publishing one checkout. The daemon checks each again and never forces anything. */
 export type GitCall =
   | { op: "repos.list" }
-  | { op: "worktrees.diff"; path: string; staged?: boolean }
+  /** One moment of the checkout: what is staged, what isn't, and where the branch is pushed. */
+  | { op: "worktrees.changes"; path: string }
+  | { op: "worktrees.diff"; path: string; staged?: boolean; file?: string }
   | { op: "worktrees.stage" | "worktrees.unstage"; request: WorktreeStageRequest }
   /** `signoff` adds the checkout's own Git identity. A page can't name another one. */
   | { op: "worktrees.commit"; request: WorktreeCommitRequest }
   | { op: "worktrees.gates"; request: WorktreeGateRunRequest }
   | { op: "worktrees.push"; request: WorktreePushRequest }
-  | { op: "worktrees.pr"; request: WorktreeDraftPrRequest };
+  | { op: "worktrees.pr"; request: WorktreeDraftPrRequest }
+  | { op: "worktrees.pr.find"; path: string };
 /** What the daemon answers to each of them, in `DaemonReply.value`. */
 export type GitAnswer = {
   "repos.list": RepoView[];
+  "worktrees.changes": WorktreeChangesView;
   "worktrees.diff": WorktreeDiffView;
   "worktrees.stage": WorktreeStageResult;
   "worktrees.unstage": WorktreeStageResult;
@@ -72,6 +82,7 @@ export type GitAnswer = {
   "worktrees.gates": WorktreeGateRunResult;
   "worktrees.push": WorktreePushResult;
   "worktrees.pr": WorktreeDraftPrResult;
+  "worktrees.pr.find": WorktreePrView;
 };
 
 /**

@@ -13,6 +13,7 @@ import {
   type ConfigTreeResponse,
   type ConfigValidateResponse,
 } from "@agentrail/contracts";
+import { readFactoryDir } from "@agentrail/workflow";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { createApp, LOCAL_OWNER, memorySource } from "../src/index.ts";
@@ -567,6 +568,10 @@ describe("versioned studio edits", () => {
       };
     const original = await tree();
     expect((await put({ envCopy: [".env"], expectedDigest: null })).status).toBe(200);
+    // `factory up` reads the same folder when it starts again, and has no such document kind
+    const docs = readFactoryDir(join(dir, ".factory"));
+    expect(docs.ok && docs.value.map((d) => d.file)).not.toContain(".factory/worktree.yaml");
+    expect(docs.ok).toBe(true);
     expect((await put({ envCopy: [], expectedDigest: null })).status).toBe(409);
     writeFileSync(
       file,

@@ -86,7 +86,7 @@ describe("popoverModel", () => {
     expect(m.sessions.active).toBe(3);
     expect(m.sessions.items[0]).toMatchObject({
       detail: "shop · agent/s_ask",
-      modeLabel: "Direct Local",
+      modeLabel: "Full access",
       status: "Waiting for you",
       tone: "attention",
       unread: 3,
@@ -236,15 +236,13 @@ describe("popoverBounds", () => {
   });
 });
 
-it("distinguishes OS-isolated subscriptions from governed sessions using daemon trust", () => {
+it("distinguishes permission modes and OS-isolated subscriptions using daemon metadata", () => {
   const m = model({
     sessions: [
       session("a", "running", { mode: "sandbox", trustTier: "local_isolated_subscription" }),
       session("b", "running", { mode: "sandbox" }),
+      session("c", "running", { mode: "local_byos", permissionMode: "auto" }),
     ],
   });
-  expect(m.sessions.items.map((s) => s.modeLabel)).toEqual([
-    "Local Subscription (OS Sandbox)",
-    "Sandbox",
-  ]);
+  expect(m.sessions.items.map((s) => s.modeLabel)).toEqual(["Local sandbox", "Sandbox", "Auto"]);
 });

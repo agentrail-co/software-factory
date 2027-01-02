@@ -4,9 +4,11 @@
  * `.factory/resources/` isn't configuration either: it is the default home of the git catalog of
  * task profiles' resources (P2-36, `RESOURCE_CATALOG_DIR`), whose bundle manifests are YAML no
  * document kind describes, read by the resource resolver. Pack skills may also include their own YAML assets.
+ * `.factory/worktree.yaml` is the workspace daemon's, and has no document kind either.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
+import { isWorktreeConfigFile } from "@agentrail/contracts";
 import type { FactoryDocument } from "./compile.ts";
 import type { Result } from "./contract.ts";
 import { parseTypedYaml } from "./typed-yaml.ts";
@@ -32,7 +34,7 @@ export function readFactoryDir(
           walk(abs);
         continue;
       }
-      if (!/\.ya?ml$/i.test(name)) continue;
+      if (!/\.ya?ml$/i.test(name) || (dir === root && isWorktreeConfigFile(name))) continue;
       const file = `.factory/${relative(root, abs).split(sep).join("/")}`;
       try {
         docs.push({ file, ...parseTypedYaml(readFileSync(abs, "utf8")) });

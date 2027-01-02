@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, join, relative, sep } from "node:path";
-import { type DocumentKind, validate } from "@agentrail/contracts";
+import { type DocumentKind, isWorktreeConfigFile, validate } from "@agentrail/contracts";
 import { parse, parseAllDocuments } from "yaml";
 import { record, verifyPinsIfPresent } from "./lock.ts";
 import {
@@ -37,16 +37,19 @@ export function targetDocument(data: unknown): string {
   const name = (checked.value as { metadata: { name: string } }).metadata.name;
   return safePath(`${dirs[kind as keyof typeof dirs]}/${name}.yaml`);
 }
-function inputs(source: string): string[] {
+function inputs(source: string, isRoot = true): string[] {
   if (!regular(source).isDirectory()) return [source];
-  const workspace = basename(source) === ".factory" || !!stat(join(source, "factory.yaml"));
+  const workspace =
+    isRoot && (basename(source) === ".factory" || !!stat(join(source, "factory.yaml")));
   return readdirSync(source)
     .sort()
     .flatMap((name) => {
       if (name === ".schemas" || name === ".git") return [];
       if (workspace && ["resources", "skills", "rubrics", "agents"].includes(name)) return [];
+      // The workspace daemon's own file, which is no factory document
+      if (workspace && isWorktreeConfigFile(name)) return [];
       const path = join(source, name);
-      if (regular(path).isDirectory()) return inputs(path);
+      if (regular(path).isDirectory()) return inputs(path, false);
       return /\.(ya?ml|json)$/i.test(name) ? [path] : [];
     });
 }

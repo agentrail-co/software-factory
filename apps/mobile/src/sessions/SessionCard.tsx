@@ -8,7 +8,7 @@ import {
   typography,
   useMobileTheme,
 } from "../ui/theme.ts";
-import { type LiveSession, MODE_LABELS } from "./controller.ts";
+import { type LiveSession, sessionModeLabel } from "./controller.ts";
 
 export function SessionCard({ session, onPress }: { session: LiveSession; onPress: () => void }) {
   const { colors, styles: base } = useMobileTheme();
@@ -18,7 +18,7 @@ export function SessionCard({ session, onPress }: { session: LiveSession; onPres
   return (
     <Card
       onPress={onPress}
-      accessibilityLabel={`${session.unread ? "Unread. " : ""}${session.title}. ${session.statusLabel}. ${MODE_LABELS[session.mode]}. ${session.hostName}`}
+      accessibilityLabel={`${session.unread ? "Unread. " : ""}${session.title}. ${session.statusLabel}. ${sessionModeLabel(session)}. ${session.hostName}`}
       accessibilityHint="Opens the session"
       style={styles.card}
     >
@@ -34,7 +34,7 @@ export function SessionCard({ session, onPress }: { session: LiveSession; onPres
             },
           ]}
         >
-          {MODE_LABELS[session.mode]}
+          {sessionModeLabel(session)}
         </Text>
         <View style={base.grow} />
         {session.unread ? <View style={[styles.dot, { backgroundColor: colors.accent }]} /> : null}

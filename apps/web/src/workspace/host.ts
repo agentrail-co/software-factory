@@ -120,9 +120,10 @@ export function demoHost(now: () => number = Date.now): WorkspaceHost {
     }),
   );
 
+  let nextSessionId = 1;
   function add(input: Partial<DaemonPtySessionView>, text: string): DaemonPtySessionView {
     const view: DaemonPtySessionView = {
-      id: `demo-${sessions.size + 1}`,
+      id: `demo-${nextSessionId++}`,
       title: "Shell",
       repoRoot: DEMO_ROOT,
       worktreePath: DEMO_ROOT,
@@ -211,7 +212,7 @@ export function demoHost(now: () => number = Date.now): WorkspaceHost {
           value: { sessions: [...sessions.values()].map((s) => ({ ...s.view })) },
         };
       case "sessions.create": {
-        const { worktreePath = DEMO_ROOT, profile } = call;
+        const { worktreePath = DEMO_ROOT, profile, permissionMode } = call;
         const branch = worktrees.find((w) => w.path === worktreePath)?.branch;
         const session = add(
           {
@@ -219,6 +220,7 @@ export function demoHost(now: () => number = Date.now): WorkspaceHost {
             worktreePath,
             ...(branch ? { branch } : {}),
             ...(profile === "shell" ? {} : { harness: profile }),
+            ...(permissionMode ? { permissionMode } : {}),
           },
           `Demo session: nothing here is running.\r\n${PROMPT}`,
         );
@@ -267,6 +269,7 @@ export function demoHost(now: () => number = Date.now): WorkspaceHost {
         return { ok: true, value: {} };
       case "repos.list":
         return { ok: true, value: [{ root: DEMO_ROOT, directLocal: true }] };
+      case "worktrees.changes":
       case "worktrees.diff":
       case "worktrees.stage":
       case "worktrees.unstage":
@@ -274,6 +277,7 @@ export function demoHost(now: () => number = Date.now): WorkspaceHost {
       case "worktrees.gates":
       case "worktrees.push":
       case "worktrees.pr":
+      case "worktrees.pr.find":
         return { ok: false, error: "The demo has no Git repository", status: 409 };
     }
   }

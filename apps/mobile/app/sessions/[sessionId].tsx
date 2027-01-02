@@ -15,7 +15,7 @@ import { pairing } from "../../src/pairing/runtime.ts";
 import { ChatView } from "../../src/sessions/ChatView.tsx";
 import { Composer } from "../../src/sessions/Composer.tsx";
 import { ControlPanel } from "../../src/sessions/ControlPanel.tsx";
-import { MODE_LABELS } from "../../src/sessions/controller.ts";
+import { MODE_NOTES, sessionModeLabel } from "../../src/sessions/controller.ts";
 import { createSessionDetail, type SessionView } from "../../src/sessions/detail.ts";
 import { NotesDrawer } from "../../src/sessions/NotesDrawer.tsx";
 import {
@@ -143,7 +143,7 @@ function SessionScreen({ sessionKey, runtime }: { sessionKey: string; runtime: S
               style={[base.mono, base.grow, { color: colors.muted }]}
             >
               {[
-                MODE_LABELS[session.mode],
+                sessionModeLabel(session),
                 session.hostName,
                 session.harness,
                 session.branch ?? session.workflow,
@@ -153,6 +153,11 @@ function SessionScreen({ sessionKey, runtime }: { sessionKey: string; runtime: S
             </Text>
             <Button label="Notes" variant="ghost" onPress={() => setNotesOpen(true)} />
           </View>
+          {MODE_NOTES[session.mode] ? (
+            <Text {...dynamicTypeProps("caption")} style={{ color: colors.muted }}>
+              {MODE_NOTES[session.mode]}
+            </Text>
+          ) : null}
           <SegmentedControl<SessionView>
             accessibilityLabel="Session view"
             value={state.view}

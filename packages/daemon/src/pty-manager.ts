@@ -12,7 +12,9 @@ import {
   type DaemonSessionStatus,
   isDaemonTrustTier,
   isId,
+  isPermissionMode,
   isPlainClosedRecord,
+  type PermissionMode,
   type PtyClientFrame,
   type PtyServerFrame,
   parsePtyClientFrame,
@@ -42,6 +44,8 @@ export type PtyCreateInput = {
   title?: string;
   branch?: string;
   harness?: string;
+  /** Recorded for people to see. The command already says it to the agent. */
+  permissionMode?: PermissionMode;
   cols?: number;
   rows?: number;
   runId?: string;
@@ -173,6 +177,7 @@ function restoreView(value: unknown): DaemonPtySessionView | undefined {
     if (typeof text === "string") view[key] = text;
   }
   if (isDaemonTrustTier(raw.trustTier)) view.trustTier = raw.trustTier;
+  if (isPermissionMode(raw.permissionMode)) view.permissionMode = raw.permissionMode;
   if (typeof raw.exitCode === "number") view.exitCode = raw.exitCode;
   return view;
 }
@@ -490,7 +495,12 @@ export function createPtyManager(options: PtyManagerOptions): PtyManager {
     create(input) {
       if (closed) return fail("the daemon is shutting down");
       const spawner = spawners[input.mode];
-      if (!spawner) return fail(`this daemon can't start ${input.mode} sessions`);
+      if (!spawner)
+        return fail(
+          input.mode === "sandbox"
+            ? "the local sandbox isn't available in this version yet"
+            : `this daemon can't start ${input.mode} sessions`,
+        );
       if (
         input.mode === "local_byos" &&
         spawner.trustTier &&
@@ -506,7 +516,7 @@ export function createPtyManager(options: PtyManagerOptions): PtyManager {
           !isPlainClosedRecord(
             input,
             ["mode", "command", "repoRoot", "worktreePath"],
-            ["title", "branch", "harness", "cols", "rows", "origin"],
+            ["title", "branch", "harness", "permissionMode", "cols", "rows", "origin"],
           ) ||
           !Object.hasOwn(input, "origin") ||
           input.origin !== "owner"
@@ -565,6 +575,7 @@ export function createPtyManager(options: PtyManagerOptions): PtyManager {
         const text = input[key];
         if (text !== undefined) view[key] = text;
       }
+      if (input.permissionMode) view.permissionMode = input.permissionMode;
       const session = newSession(view);
       session.ring = newRing();
       session.watchdog = stallWatchdog(view, () => session.ring?.tail(8) ?? "", stallAfterMs);

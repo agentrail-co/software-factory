@@ -8,6 +8,7 @@ import type {
   DaemonSessionMode,
   DaemonTrustTier,
   InboxItem,
+  PermissionMode,
   WorkItemCreateRequest,
 } from "@agentrail/contracts";
 import type { Mode } from "./config.ts";
@@ -60,17 +61,24 @@ export type PopoverModel = {
 
 const MAX_ITEMS = 6;
 
-/** ADR-0030, section 3: the two modes are always named in full. */
+/** What a session may touch, in the words the workspace uses (ADR-0030, section 3). */
 export const MODE_LABEL: Record<DaemonSessionMode, string> = {
   sandbox: "Sandbox",
-  local_byos: "Direct Local",
+  local_byos: "Full access",
   ssh: "Remote SSH",
+};
+
+const PERMISSION_LABEL: Record<PermissionMode, string> = {
+  supervised: "Supervised",
+  auto_accept_edits: "Auto-accept edits",
+  auto: "Auto",
+  full_access: "Full access",
 };
 
 const TRUST_LABEL: Record<DaemonTrustTier, string> = {
   governed: "Governed Sandbox",
-  local_isolated_subscription: "Local Subscription (OS Sandbox)",
-  direct_local: "Direct Local",
+  local_isolated_subscription: "Local sandbox",
+  direct_local: "Full access",
   cloud_microvm: "Cloud microVM",
 };
 
@@ -94,7 +102,11 @@ export function popoverSession(session: DaemonPtySessionView): PopoverSession {
     title: session.title,
     detail: [lastPart(session.repoRoot), session.branch].filter(Boolean).join(" · "),
     mode: session.mode,
-    modeLabel: session.trustTier ? TRUST_LABEL[session.trustTier] : MODE_LABEL[session.mode],
+    modeLabel: session.permissionMode
+      ? PERMISSION_LABEL[session.permissionMode]
+      : session.trustTier
+        ? TRUST_LABEL[session.trustTier]
+        : MODE_LABEL[session.mode],
     status: status.label,
     tone: status.tone,
     unread: session.unreadCount,

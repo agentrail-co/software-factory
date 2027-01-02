@@ -44,7 +44,7 @@ import {
 import { readFactoryFile, reposOf, scopesOf, surfaceOf } from "../src/screens/factory/scopes.ts";
 import { askGit } from "../src/workspace/desktop.ts";
 import { demoHost } from "../src/workspace/host.ts";
-import { launchMode, sessionTrust } from "../src/workspace/model.ts";
+import { sessionTrust } from "../src/workspace/model.ts";
 import { FakeEventSource } from "./fake-server.ts";
 import { manualScheduler, NOW } from "./helpers.ts";
 
@@ -611,12 +611,14 @@ describe("trust badges (ADR-0033)", () => {
       ...over,
     }) as DaemonPtySessionView;
 
-  it("names the recorded tier, whatever the mode is", () => {
+  it("names the recorded permission or tier, whatever the mode is", () => {
     const label = (over: Partial<DaemonPtySessionView>) => sessionTrust(session(over)).label;
-    expect(label({ trustTier: "local_isolated_subscription" })).toBe(
-      "Local isolated subscription · outside Rule of Two",
-    );
-    expect(label({ trustTier: "direct_local" })).toBe("Direct local");
+    expect(label({ permissionMode: "supervised" })).toBe("Supervised");
+    expect(label({ permissionMode: "auto_accept_edits" })).toBe("Auto-accept edits");
+    expect(label({ permissionMode: "auto" })).toBe("Auto");
+    expect(label({ permissionMode: "full_access" })).toBe("Full access");
+    expect(label({ trustTier: "local_isolated_subscription" })).toBe("Local sandbox");
+    expect(label({ trustTier: "direct_local" })).toBe("Full access");
     expect(label({ trustTier: "cloud_microvm" })).toBe("Cloud MicroVM");
     expect(label({ trustTier: "governed" })).toBe("Governed Sandbox");
     for (const mode of ["sandbox", "local_byos", "ssh"] as const)
@@ -627,22 +629,13 @@ describe("trust badges (ADR-0033)", () => {
     const own = session({ trustTier: "local_isolated_subscription" });
     const labels = (kind: "run" | "session") =>
       trustBadges({ kind, attachedSessions: [own] }).map((b) => b.label);
-    expect(labels("session")).toEqual(["Local isolated subscription · outside Rule of Two"]);
+    expect(labels("session")).toEqual(["Local sandbox"]);
     expect(labels("run")).toHaveLength(2);
     const out = renderToStaticMarkup(
       createElement(CoordinatorDagView, { runs: [], sessions: [session({})] }),
     );
-    expect(out).toContain("trust tier not recorded");
+    expect(out).toContain("Access not recorded");
     expect(out).not.toContain("Governed Sandbox");
-  });
-
-  it("starts isolated by default, and as the owner only where they allowed it", () => {
-    expect(launchMode({ directLocal: false }, [])).toBe("sandbox");
-    expect(launchMode({ directLocal: true }, [])).toBe("local_byos");
-    // A sandbox without a recorded tier proves nothing about what this computer offers
-    expect(launchMode({ directLocal: true }, [session({})])).toBe("local_byos");
-    const isolated = session({ trustTier: "local_isolated_subscription" });
-    expect(launchMode({ directLocal: true }, [isolated])).toBe("sandbox");
   });
 });
 

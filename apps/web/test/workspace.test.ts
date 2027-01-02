@@ -407,33 +407,29 @@ describe("worktrees and runs by repository", () => {
     expect(syncText(row("ahead")?.status)).toBe("↑2 ↓1");
   });
 
-  it("renders the sidebar, with the modes named in full", () => {
+  it("renders the sidebar as a plain task list with a New task button", () => {
     const local = {
       onAddRepo() {},
-      onAllowDirectLocal() {},
-      onCreateWorktree: async () => ({ ok: true as const }),
+      onNewTask() {},
+      onTerminal: async () => ({ ok: true as const }),
       onRemoveWorktree: async () => ({ ok: true as const }),
-      onLaunch: async () => ({ ok: true as const }),
       onOpenSession() {},
+      onRemoveSession: async () => ({ ok: true as const }),
+      onOpenChanges() {},
     };
     const html = renderToStaticMarkup(
       createElement(WorktreeSidebar, { groups, local, onOpenRun() {} }),
     );
-    for (const text of [
-      "Governed Sandbox",
-      "Direct Local",
-      "+ New Worktree",
-      "1 staged · 2 unstaged · 1 new",
-      "1 of 3 checks failing",
-      "Prune",
-    ])
+    for (const text of ["New task", "Add a project…", "1 of 3 checks failing"])
       expect(html).toContain(text);
+    // No old cards or legacy mode names
+    expect(html).not.toMatch(/Start isolated|Direct Local|This folder only/);
 
     const browser = renderToStaticMarkup(
       createElement(WorktreeSidebar, { groups: [], onOpenRun() {} }),
     );
     expect(browser).toContain("need the desktop app");
-    expect(browser).not.toContain("Add repository");
+    expect(browser).not.toContain("Add a project");
   });
 });
 
@@ -1039,20 +1035,12 @@ describe("the workspace in the app", () => {
 });
 
 describe("the tools beside the panes", () => {
-  it("has a button for each, and says which is open", () => {
+  it("shows a close button for the open panel and a More menu", () => {
     const html = renderToStaticMarkup(
-      createElement(WorkspaceTools, { tool: "vault", onTool() {}, onLaunch() {} }),
+      createElement(WorkspaceTools, { tool: "vault", onTool() {}, onPick() {} }),
     );
-    for (const label of [
-      "Launch fleet…",
-      "Preview",
-      "Agents",
-      "Session Vault",
-      "Guides &amp; connectors",
-    ])
-      expect(html).toContain(label);
-    expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
-    expect(html).toMatch(/aria-pressed="true"[^>]*aria-keyshortcuts="Meta\+Shift\+F/);
+    expect(html).toContain("Close session vault");
+    expect(html).toContain('aria-label="More"');
   });
 
   it("gives the panels runs in the contract's shape", () => {
@@ -1265,7 +1253,7 @@ describe("launching a fleet from the workspace", () => {
     );
   });
 
-  it("starts Direct Local agents in worktrees of their own, and never as governed runs", async () => {
+  it("starts full access agents in worktrees of their own, and never as governed runs", async () => {
     const { client, asked } = factory();
     const host = demoHost();
     const local = { mode: "local_byos" as const };
@@ -1295,10 +1283,10 @@ describe("launching a fleet from the workspace", () => {
     expect(await launch(plan([variant(0)], "/src/billing"))).toContain("owner/name");
     expect(await launch(plan([variant(0), local]))).toContain("desktop app");
     expect(await launch(plan([local], "acme/other"), demoHost())).toContain("Add acme/other");
-    expect(await launch(plan([{ ...local, harness: "pi" }]), demoHost())).toContain("Direct Local");
+    expect(await launch(plan([{ ...local, harness: "pi" }]), demoHost())).toContain("full access");
     const closed = demoHost();
     closed.repos.list = async () => [{ root: "/src/billing", directLocal: false }];
-    expect(await launch(plan([local]), closed)).toContain("Allow Direct Local");
+    expect(await launch(plan([local]), closed)).toContain("Allow full access");
     expect(asked).toEqual([]);
   });
 });

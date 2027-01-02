@@ -760,18 +760,18 @@ export function SourceChips({
 export const MODES: readonly { id: Mode; label: string; note: string }[] = [
   {
     id: "local-isolated",
-    label: "Local Isolated Sandbox",
-    note: "Runs on this machine in its own worktree. The sandbox runtime is shown once an attempt starts.",
+    label: "This computer, its folder only",
+    note: "Runs here in its own worktree, and can't read your other files. The sandbox runtime is shown once an attempt starts.",
   },
   {
     id: "direct-local",
-    label: "Direct Local",
-    note: "Runs as you, on this machine, with no isolation.",
+    label: "This computer, full access",
+    note: "Runs here as you, with all your files and logins. Not a sandbox.",
   },
   {
     id: "cloud-microvm",
-    label: "Cloud Isolated MicroVM",
-    note: "Runs on a remote machine and is billed separately.",
+    label: "Cloud machine",
+    note: "Runs on a remote machine of its own, without your files, and is billed separately.",
   },
 ];
 export const modeLabel = (mode: Mode): string => MODES.find((m) => m.id === mode)?.label ?? mode;
