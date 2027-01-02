@@ -27,7 +27,7 @@ Paths are confined to `.factory/`: traversal (`..`), absolute paths, hidden segm
 The editor has three tabs:
 
 - **Code**: a plain text editor for the selected file. **+ Router**, **+ Agent** and **+ Benchmark** start a new file from a template.
-- **Router form**: a form for a `ModelRouter` (name, strategy `rules` or `classifier`, default model and harness, and rules with CEL `when` conditions). It shows the router that's open. A change edits only that field in the file's YAML and keeps the rest, comments included. Fallbacks and the classifier's model, prompt and routes are edited in the Code tab, and so is any router in JSON or with YAML aliases or merge keys. Applying goes by the router's name: after a rename it writes the file that already holds the new name, or a new file, and leaves the one you opened. The page says which.
+- **Router form**: a form for a `ModelRouter` (name, strategy `rules` or `classifier`, default model and harness, and rules with CEL `when` conditions). It shows the router that's open. A change edits only that field in the file's YAML and keeps the rest, comments included. Fallbacks and the classifier's model, prompt and routes are edited in the Code tab, and so is any router in JSON or with YAML aliases or merge keys. A rename in the form changes the file too: applying writes the one that already holds the new name, or a new one, and leaves the one you opened. The page says which. It also says when applying would replace a file other than the one you opened, for example an existing `agents/reviewer.md` after **+ Agent**.
 - **Simulator**: the filter and router simulation described below.
 
 ## Validation
@@ -37,8 +37,10 @@ The editor has three tabs:
 1. YAML or JSON syntax.
 2. Each document against its `factory/v1beta1` schema (by `kind`), agent Markdown front matter against the `Agent` schema, and a document with `kind: TeamPolicy` against the team-policy schema.
 3. Every `ModelRouter`'s CEL expressions, compiled against a sample work item (`router-cel`).
-4. Cross-file references: an agent that names a router that does not exist (`unknown-router`), or sets both `model` and `router` (`model-and-router`).
-5. Optionally, each router against the team policy's model allow-list (`policyImpacts`; the web app always asks for this check, and the server runs it when it has a team policy).
+4. A new path that opens an existing file (`same-file`). On a disk that ignores case, `agents/reviewer.md` is the same file as `agents/Reviewer.md`.
+5. Cross-file references: an agent that names a router that does not exist (`unknown-router`), or sets both `model` and `router` (`model-and-router`).
+6. The file each document goes to (`wrong-file`). A document's kind, name and, for a workflow, version decide its file: the one that already declares them, or a new one such as `gates/lint.yaml`. Saving a copy under a new path without changing `metadata.name` would overwrite the original, so it's an error. So is any other path that isn't the document's own; the message names the right one. This is only about saving directly: a pull request takes the paths as they are, so where the server can propose one, it's a warning.
+7. Optionally, each router against the team policy's model allow-list (`policyImpacts`; the web app always asks for this check, and the server runs it when it has a team policy).
 
 The response lists diagnostics (`severity`, `path`, JSON `pointer`, `code`, `message`) and, for every file, the action (`create`, `update`, `unchanged`) with a line diff.
 
@@ -71,7 +73,7 @@ Example response (labelled example, not captured):
 
 **Apply atomically** sends `POST /api/v0/config/apply` with `mode: "atomic"`:
 
-1. The edits are validated again. Any error returns `422` with the diagnostics, and nothing is written.
+1. The edits are validated again. Any error returns `422`, and nothing is written.
 2. YAML and JSON documents are staged in a temporary directory and applied with `applyConfig` from [`packages/config`](../packages/config/src/documents.ts), the same function the CLI's apply uses. It takes a write lock (`.factory-write-lock`), copies `.factory/` into a staging directory, writes the documents there, and validates the whole staged tree. If any file in `.factory/` changed during validation (an editor or `git` writing at the same time), it stops with ".factory changed during validation. Retry the operation." Otherwise it swaps the staged directory in with a rename and restores the previous directory if the rename fails ([`packages/config/src/transaction.ts`](../packages/config/src/transaction.ts)).
 3. Agent Markdown files (`.md`) are written directly into `.factory/` after that step, not through the staged swap.
 

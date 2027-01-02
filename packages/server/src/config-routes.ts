@@ -20,7 +20,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { applyConfig } from "@agentrail/config";
+import { applyConfig, configTargets } from "@agentrail/config";
 import {
   API_PREFIX,
   API_ROUTES,
@@ -186,6 +186,18 @@ export function confinedPath(factoryRoot: string, relPath: string): string | nul
   return target;
 }
 
+/**
+ * The existing file that a new `path` opens, when it's spelled differently: a disk that ignores
+ * case has one file for `agents/Reviewer.md` and `agents/reviewer.md`.
+ */
+function sameFile(factoryRoot: string, path: string): string | undefined {
+  const file = join(factoryRoot, path);
+  if (!existsSync(file)) return undefined;
+  const real = relative(realpathSync.native(factoryRoot), realpathSync.native(file));
+  const found = real.replaceAll(sep, "/");
+  return found === path || found.startsWith("..") ? undefined : found;
+}
+
 function parseAgentFrontmatter(
   content: string,
 ): { ok: true; meta: Record<string, unknown>; body: string } | { ok: false; error: string } {
@@ -343,6 +355,15 @@ export function validateOverlay(
       }
     }
     const existing = merged.get(norm);
+    const taken = factoryRoot && existing === undefined && sameFile(factoryRoot, norm);
+    if (taken)
+      diagnostics.push({
+        severity: "error",
+        path: norm,
+        pointer: "",
+        code: "same-file",
+        message: `This would overwrite ${taken}, which is the same file on this disk. Open that file to edit it, or use another name.`,
+      });
     const action: ConfigPlanChange["action"] =
       existing === undefined ? "create" : existing === edit.content ? "unchanged" : "update";
     changes.push({ path: norm, action, diff: lineDiff(existing, edit.content) });
@@ -538,14 +559,62 @@ function matchFilterObject(
 }
 
 /**
+ * Why these valid edits can't be applied to the files they name. `applyConfig` places a document by
+ * its kind and name, so a copy that keeps the original's name would overwrite the original.
+ */
+function misplacedEdits(
+  factoryRoot: string,
+  edits: readonly { path: string; content: string }[],
+): ConfigDiagnostic[] {
+  const files = edits.flatMap((edit) => {
+    const path = normalizeConfigRelPath(edit.path);
+    return path && formatFor(path) !== "markdown" ? [{ path, content: edit.content }] : [];
+  });
+  const problem = (path: string, message: string): ConfigDiagnostic => ({
+    severity: "error",
+    path,
+    pointer: "/metadata/name",
+    code: "wrong-file",
+    message,
+  });
+  const targets = configTargets(
+    factoryRoot,
+    files.map((f) => f.content),
+  );
+  return files.flatMap(({ path }, i) => {
+    const found = targets[i];
+    if (!found) return [];
+    if (!found.ok) return problem(path, found.error);
+    const target = found.value;
+    if (target === path) return [];
+    if (!existsSync(join(factoryRoot, target)))
+      return problem(
+        path,
+        `By its kind and metadata, this document belongs in ${target}. Use that path to create it.`,
+      );
+    // factory.yaml and team-policy.json are the only files of their kind, so a new name won't help
+    if (!target.includes("/"))
+      return problem(path, `This would overwrite ${target}. Open that file to edit it.`);
+    const same = target.startsWith("workflows/") ? "metadata.name and version" : "metadata.name";
+    return problem(
+      path,
+      `This would overwrite ${target}, which has the same ${same}. Open that file to edit it, or change metadata.name to add a new one.`,
+    );
+  });
+}
+
+/**
  * Stages already-validated YAML/JSON documents and applies them atomically to `.factory/` with
- * `@agentrail/config`'s `applyConfig`, which keeps each document at the path it already has.
+ * `@agentrail/config`'s `applyConfig`. Each is written to the path it names, or none is.
  */
 export async function applyYamlEdits(
   factoryRoot: string,
   edits: readonly { path: string; content: string }[],
   expectedDigest?: Sha256,
 ): Promise<{ ok: true } | { ok: false; status: 400 | 409 | 422; error: string }> {
+  const [misplaced] = misplacedEdits(factoryRoot, edits);
+  if (misplaced)
+    return { ok: false, status: 422, error: `${misplaced.path}: ${misplaced.message}` };
   const stageDir = join(
     tmpdir(),
     `sf-config-studio-${Date.now()}-${Math.random().toString(16).slice(2)}`,
@@ -562,10 +631,14 @@ export async function applyYamlEdits(
     const applied = await applyConfig(
       repoRootFor(factoryRoot),
       stageDir,
-      async () => {
+      async (staged) => {
         // Recheck under applyConfig's writer lock before the staged tree is published.
         if (expectedDigest && snapshotOf(listTree(factoryRoot), sha256).digest !== expectedDigest)
           throw new Error("stale config digest");
+        // Another program may have moved a file since the check above, so compare where the
+        // documents really are in the staged tree.
+        if (misplacedEdits(staged, edits).length)
+          throw new Error(".factory changed during the save. Retry the operation.");
       },
       false,
     );
@@ -704,6 +777,13 @@ export function configStudioRoutes(
         isRecord(f) && typeof f.path === "string" && typeof f.content === "string",
     );
     const result = validateOverlay(factoryRoot, files);
+    const diagnostics = [...result.diagnostics];
+    // A pull request takes the paths as they are, so where one is possible this only warns.
+    const severity: ConfigDiagnostic["severity"] = supportedModes.includes("pr")
+      ? "warning"
+      : "error";
+    if (factoryRoot && !diagnostics.some((d) => d.severity === "error"))
+      diagnostics.push(...misplacedEdits(factoryRoot, files).map((d) => ({ ...d, severity })));
     let policyImpacts: TeamPolicyImpact[] | undefined;
     if (body.checkTeamPolicy && opts.teamPolicy) {
       const policy = await opts.teamPolicy();
@@ -731,8 +811,8 @@ export function configStudioRoutes(
       }
     }
     const response: ConfigValidateResponse = {
-      ok: !result.diagnostics.some((d) => d.severity === "error"),
-      diagnostics: result.diagnostics,
+      ok: !diagnostics.some((d) => d.severity === "error"),
+      diagnostics,
       changes: result.changes,
       ...(policyImpacts ? { policyImpacts } : {}),
     };

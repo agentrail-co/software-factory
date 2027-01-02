@@ -30,6 +30,7 @@ import {
   groupConfigTree,
   newAgentTemplate,
   newBenchmarkTemplate,
+  normalizeConfigPath,
   readRouterForm,
   routerTarget,
   serializeRouterDraft,
@@ -287,8 +288,16 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
 
   const grouped = useMemo(() => groupConfigTree(tree?.entries ?? []), [tree]);
   const routerForm = useMemo(() => readRouterForm(content), [content]);
-  const target = routerForm ? routerTarget(routerForm.name, tree?.entries ?? []) : openedPath;
-  const replaces = tree?.entries.some((entry) => entry.path === target);
+  const path = normalizeConfigPath(activePath);
+  const file = { path, content };
+  const moved = path !== openedPath;
+  const replaces = moved && tree?.entries.some((entry) => entry.path === path);
+  /** A router renamed in the form, which doesn't show the path. */
+  const creates =
+    moved &&
+    openedPath &&
+    routerForm &&
+    routerTarget(routerForm.name, tree?.entries ?? []) === path;
 
   async function openFile(path: string) {
     if (!studio) return;
@@ -411,7 +420,7 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
     setBusy(true);
     setSaveError(null);
     const res = await studio.validate({
-      files: [{ path: activePath, content }],
+      files: [file],
       checkTeamPolicy: true,
     });
     setBusy(false);
@@ -429,7 +438,7 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
     setSaveResult(null);
     const res = await studio.apply({
       mode: saveMode,
-      files: [{ path: activePath, content }],
+      files: [file],
       ...(saveMode === "pr" && prBranch.trim() ? { branch: prBranch.trim() } : {}),
       ...(saveMode === "pr" && prTitle.trim() ? { prTitle: prTitle.trim() } : {}),
     });
@@ -441,7 +450,7 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
     setSaveResult(res.value);
     if (saveMode === "atomic") {
       setDirty(false);
-      await loadTree(activePath);
+      await loadTree(path);
     }
   }
 
@@ -454,7 +463,7 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
       labels: splitLabels(rehLabels),
       ...(rehWorkflow.trim() ? { workflow: rehWorkflow.trim() } : {}),
       ...(rehScenario.trim() ? { scenario: rehScenario } : {}),
-      ...(dirty && activePath ? { files: [{ path: activePath, content }] } : {}),
+      ...(dirty && activePath ? { files: [file] } : {}),
     });
     setBusy(false);
     if (res.ok) setRehResult(res.value);
@@ -476,7 +485,7 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
         priorGateFailures: simRetry,
       },
       diff: { filesChanged: 3, linesChanged: simLines, paths: ["src/auth.ts"] },
-      ...(dirty && activePath ? { overrides: [{ path: activePath, content }] } : {}),
+      ...(dirty && activePath ? { overrides: [file] } : {}),
     });
     setBusy(false);
     if (res.ok) setSimResult(res.value);
@@ -504,6 +513,7 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
     }
     setValidation(null);
     setSaveResult(null);
+    setSaveError(null);
   }
 
   function editRouterFile(next: string) {
@@ -634,16 +644,15 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
             </div>
           )}
 
-          {target !== openedPath && (replaces || openedPath) && (
+          {(replaces || creates) && (
             <div className="sf-studio__diag">
               {replaces ? (
                 <>
-                  <code>.factory/{target}</code> already holds a router with this name. Applying
-                  replaces it.
+                  <code>.factory/{path}</code> already exists. Applying replaces it.
                 </>
               ) : (
                 <>
-                  Applying creates <code>.factory/{target}</code>.
+                  Applying creates <code>.factory/{path}</code>.
                 </>
               )}
               {openedPath && (
@@ -1099,22 +1108,24 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
                 </div>
               )}
 
+              <div className="sf-stack" aria-live="polite">
+                {validation?.ok && (
+                  <div className="sf-studio__banner-ok">
+                    Valid against factory/v1beta1 schemas and router CEL checks.
+                  </div>
+                )}
+                {validation?.diagnostics.map((d) => (
+                  <div
+                    key={`${d.path}:${d.pointer}:${d.code}:${d.message}`}
+                    className="sf-studio__diag"
+                  >
+                    {d.severity === "warning" && "Warning: "}
+                    <strong className="sf-mono">{d.path}</strong> {d.pointer} — {d.message}
+                  </div>
+                ))}
+              </div>
               {validation && (
                 <div className="sf-stack">
-                  {validation.ok ? (
-                    <div className="sf-studio__banner-ok">
-                      Valid against factory/v1beta1 schemas and router CEL checks.
-                    </div>
-                  ) : (
-                    validation.diagnostics.map((d) => (
-                      <div
-                        key={`${d.path}:${d.pointer}:${d.code}:${d.message}`}
-                        className="sf-studio__diag"
-                      >
-                        <strong className="sf-mono">{d.path}</strong> {d.pointer} — {d.message}
-                      </div>
-                    ))
-                  )}
                   {validation.changes.map(
                     (ch) =>
                       ch.diff && (

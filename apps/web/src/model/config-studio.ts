@@ -301,6 +301,10 @@ export const addRouterRule = (content: string) =>
     rules.add(rule);
   });
 
+/** A typed path, spelled like the ones in the tree. The server takes no other spelling. */
+export const normalizeConfigPath = (path: string) =>
+  path.replaceAll("\\", "/").replace(/^[\s/]+|\s+$/g, "");
+
 /**
  * The file applying a router writes. The server goes by the router's name, not by the path in the
  * editor: it's the file that already holds that name, or a new one named after it.

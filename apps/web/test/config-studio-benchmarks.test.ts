@@ -14,6 +14,7 @@ import {
   buildPromoteConfigPatch,
   defaultRouterDraft,
   groupConfigTree,
+  normalizeConfigPath,
   readRouterForm,
   routerTarget,
   serializeRouterDraft,
@@ -174,6 +175,16 @@ spec:
       expect(setRouterDefaultModel(content, "a/b")).toBe(content);
       expect(addRouterRule(content)).toBe(content);
     }
+  });
+
+  it("spells a typed path like the server requires", () => {
+    const typed = [
+      "agents/reviewer.md",
+      "agents\\reviewer.md",
+      "/agents/reviewer.md ",
+      " /agents/reviewer.md",
+    ];
+    for (const path of typed) expect(normalizeConfigPath(path)).toBe("agents/reviewer.md");
   });
 
   it("names the file that applying a router writes", () => {
