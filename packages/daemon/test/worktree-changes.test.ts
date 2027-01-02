@@ -237,12 +237,29 @@ describe("where a branch is pushed", () => {
         .headSha,
     ).toBe(head);
     expect(git(narrow, "rev-parse", "topic")).toBe(head);
-    expect((await look()).publish).toEqual({
+    // Survives a fresh manager instance and updates an existing stale remote-tracking ref
+    const freshManager = createWorktreeManager({ worktreeBaseDir: temps.make() });
+    expect(value(await freshManager.getChanges(repo)).publish).toEqual({
       remote: "narrow",
       pushedSha: head,
       ahead: 0,
       behind: 0,
     });
+    git(repo, "commit", "-q", "--allow-empty", "-m", "after narrow");
+    const head2 = git(repo, "rev-parse", "HEAD");
+    expect(
+      value(
+        await freshManager.push({ path: repo, remote: "narrow", branch: "topic", headSha: head2 }),
+      ).headSha,
+    ).toBe(head2);
+    expect(value(await freshManager.getChanges(repo)).publish).toEqual({
+      remote: "narrow",
+      pushedSha: head2,
+      ahead: 0,
+      behind: 0,
+    });
+    // Reset HEAD back to `head`? No, use `head2` for the draftPr checks below.
+    const latest = head2;
 
     // draftPr rejects branch, commit, and remote mismatches before calling gh
     expect(await manager.draftPr({ path: repo, title: "t", branch: "other" })).toMatchObject({
@@ -257,7 +274,7 @@ describe("where a branch is pushed", () => {
         path: repo,
         title: "t",
         branch: "topic",
-        headSha: head,
+        headSha: latest,
         remote: "fork",
       }),
     ).toMatchObject({ ok: false, error: expect.stringContaining("publish remote changed") });

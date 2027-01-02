@@ -15,7 +15,7 @@ const isPlainName = (path: string) =>
   isRepositoryRelativePath(path) && !path.startsWith(":") && !/[\r\n]/.test(path);
 /** Committing a conflicted file would tell Git it is resolved, whatever it still says. */
 export const canCommit = (file: WorktreeChange): boolean =>
-  !file.conflicted && !isNested(file) && isPlainName(file.path);
+  !file.conflicted && !file.submodule && !isNested(file) && isPlainName(file.path);
 
 export function commitLock(
   view: WorktreeChangesView,

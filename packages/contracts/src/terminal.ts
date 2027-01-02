@@ -144,6 +144,8 @@ export type WorktreeChange = {
   unstaged?: WorktreeChangeKind;
   /** Left by a merge. Neither side counts until someone resolves it. */
   conflicted?: true;
+  /** A registered Git submodule; commit it in a terminal. */
+  submodule?: true;
   /** Working-tree fingerprint at the time this snapshot was read. */
   digest?: string;
 };

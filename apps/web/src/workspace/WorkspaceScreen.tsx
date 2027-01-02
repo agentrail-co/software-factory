@@ -210,7 +210,8 @@ function Workspace({
   const [tool, setTool] = useState<Tool>();
   const [changesIn, setChangesIn] = useState<string>();
   /** The task box is open over the panes, perhaps for one project. */
-  const [composing, setComposing] = useState<{ repo?: string }>();
+  const [composing, setComposing] = useState<{ repo?: string; seq: number }>();
+  const composeSeq = useRef(0);
   const [launching, setLaunching] = useState(false);
   const [vaultAsks, setVaultAsks] = useState(0);
 
@@ -363,11 +364,11 @@ function Workspace({
   const addRepo = async () => {
     const result = await host?.repos.add();
     if (result && !result.ok) toast.error("No project was added", { description: result.error });
-    else if (result?.ok) setComposing({ repo: result.value.root });
+    else if (result?.ok) setComposing({ repo: result.value.root, seq: ++composeSeq.current });
     reloadWorktrees();
   };
   const newTask = (repoRoot?: string) => {
-    setComposing({ ...(repoRoot ? { repo: repoRoot } : {}) });
+    setComposing({ ...(repoRoot ? { repo: repoRoot } : {}), seq: ++composeSeq.current });
     if (narrow) {
       setSideOpen(false);
       setTool(undefined);
@@ -551,6 +552,7 @@ function Workspace({
         host={host}
         repos={data.repos}
         repo={composing?.repo}
+        repoSeq={composing?.seq}
         onAddRepo={() => void addRepo()}
         onStarted={(session) => {
           open(sessionTab(session));

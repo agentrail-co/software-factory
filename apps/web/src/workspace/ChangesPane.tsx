@@ -61,8 +61,11 @@ export function ChangesPane({
   const [done, setDone] = useState("");
   const [busy, setBusy] = useState<"commit" | "push" | "pr">();
   const [open, setOpen] = useState<string>();
-  /** Explicit user selection; initialized on first load so newly appearing files are never auto-ticked. */
-  const [picked, setPicked] = useState<ReadonlySet<string>>();
+  /** Explicit user selection mapping file path -> reviewed digest; changed files are deselected on refresh. */
+  const [picked, setPicked] = useState<ReadonlyMap<string, string | undefined>>();
+  /** HEAD commit the user has acknowledged; background refreshes never silently advance push target. */
+  const [reviewedHead, setReviewedHead] = useState<string | null | undefined>(undefined);
+  const [notice, setNotice] = useState("");
   const [message, setMessage] = useState("");
   const [signoff, setSignoff] = useState(false);
   const [title, setTitle] = useState<string>();
@@ -71,22 +74,42 @@ export function ChangesPane({
   const turn = useRef(0);
   const lookup = useRef(0);
 
-  const load = useCallback(async () => {
-    const mine = ++turn.current;
-    const next = await askGit(host.daemon, { op: "worktrees.changes", path });
-    // A later request has taken over
-    if (mine !== turn.current) return;
-    if (next.ok) {
-      setView(next.value);
-      setPicked((prev) => {
-        const choosable = next.value.files.filter(canCommit).map((f) => f.path);
-        if (prev === undefined) return new Set(choosable);
-        const present = new Set(choosable);
-        return new Set([...prev].filter((p) => present.has(p)));
-      });
-      setReads((n) => n + 1);
-    } else setProblem(next.error);
-  }, [host, path]);
+  const load = useCallback(
+    async (acceptHead = false) => {
+      const mine = ++turn.current;
+      const next = await askGit(host.daemon, { op: "worktrees.changes", path });
+      // A later request has taken over
+      if (mine !== turn.current) return;
+      if (next.ok) {
+        setView(next.value);
+        setReviewedHead((prev) => (prev === undefined || acceptHead ? next.value.headSha : prev));
+        let deselected = 0;
+        setPicked((prev) => {
+          const choosable = next.value.files.filter(canCommit);
+          if (prev === undefined) return new Map(choosable.map((f) => [f.path, f.digest]));
+          const byPath = new Map(choosable.map((f) => [f.path, f.digest]));
+          const kept = new Map<string, string | undefined>();
+          for (const [filePath, reviewedDigest] of prev) {
+            if (!byPath.has(filePath)) continue;
+            const currentDigest = byPath.get(filePath);
+            if (reviewedDigest !== undefined && currentDigest !== reviewedDigest) {
+              deselected++;
+              continue;
+            }
+            kept.set(filePath, currentDigest);
+          }
+          return kept;
+        });
+        if (deselected > 0) {
+          setNotice(
+            `${deselected} ${deselected === 1 ? "file" : "files"} changed on disk and ${deselected === 1 ? "was" : "were"} deselected. Review before committing.`,
+          );
+        }
+        setReads((n) => n + 1);
+      } else setProblem(next.error);
+    },
+    [host, path],
+  );
   /** Only the latest lookup counts. One from before a pull request was made knows nothing of it. */
   const findPr = useCallback(async () => {
     const mine = ++lookup.current;
@@ -106,6 +129,7 @@ export function ChangesPane({
 
   // The forge is asked when the branch or what was pushed changes, never on a timer
   const branch = view?.branch;
+  const remote = view?.publish?.remote;
   const pushedSha = view?.publish?.pushedSha;
   // biome-ignore lint/correctness/useExhaustiveDependencies: another branch is another pull request
   useEffect(() => {
@@ -113,21 +137,29 @@ export function ChangesPane({
     setPr(undefined);
     if (pushedSha) void findPr();
   }, [findPr, branch, pushedSha]);
-  // Reset the PR form whenever the checked-out branch changes so a stale title never hits another branch
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset form on branch change
+  // Reset the PR form whenever branch, remote, or pushed commit changes so stale fields never leak
+  // biome-ignore lint/correctness/useExhaustiveDependencies: clear cached message on branch/remote switch
+  useEffect(() => {
+    lastMessage.current = "";
+    setTitle(undefined);
+    setBody("");
+  }, [branch, remote]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: clear custom draft fields when pushed commit changes
   useEffect(() => {
     setTitle(undefined);
     setBody("");
-  }, [branch]);
+  }, [pushedSha]);
 
   async function act<C extends GitCall>(
     what: NonNullable<typeof busy>,
     call: C,
     then: (value: GitAnswer[C["op"]]) => void,
+    acceptHead = false,
   ): Promise<boolean> {
     setBusy(what);
     setProblem("");
     setDone("");
+    setNotice("");
     const answer = await askGit(host.daemon, call);
     if (answer.ok) then(answer.value);
     else
@@ -136,7 +168,7 @@ export function ChangesPane({
           ? `${answer.error}. It may have happened all the same: check below before trying again.`
           : answer.error,
       );
-    await load();
+    await load(answer.ok && acceptHead);
     setBusy(undefined);
     onChanged();
     return answer.ok;
@@ -155,8 +187,13 @@ export function ChangesPane({
   const choosable = files.filter(canCommit);
   const chosen = new Set(choosable.map((f) => f.path).filter((name) => picked?.has(name)));
   const all = choosable.length > 0 && chosen.size === choosable.length;
+  const headMoved = reviewedHead !== undefined && view.headSha !== reviewedHead;
   const noCommit = commitLock(view, chosen, message);
-  const noPush = pushLock(view);
+  const noPush =
+    pushLock(view) ??
+    (headMoved
+      ? "New commits appeared since you looked. Refresh to review before pushing."
+      : undefined);
   const noPr = prLock(view);
   const href = pr && safeHref(pr.url);
   const shownTitle = title ?? titleFor(view.branch ?? "", lastMessage.current);
@@ -164,9 +201,11 @@ export function ChangesPane({
   const commit = () => {
     if (!view.branch) return;
     const digests: Record<string, string> = {};
-    for (const file of files) {
-      if (chosen.has(file.path) && file.digest) digests[file.path] = file.digest;
+    for (const filePath of chosen) {
+      const digest = picked?.get(filePath);
+      if (digest) digests[filePath] = digest;
     }
+    const committedPaths = new Set(chosen);
     void act(
       "commit",
       {
@@ -183,9 +222,15 @@ export function ChangesPane({
       ({ commit: sha }) => {
         lastMessage.current = message.trim();
         setMessage("");
-        setPicked(undefined);
+        setPicked((prev) => {
+          if (!prev) return prev;
+          const next = new Map(prev);
+          for (const p of committedPaths) next.delete(p);
+          return next;
+        });
         setDone(`Committed ${sha.slice(0, 7)}.`);
       },
+      true,
     );
   };
 
@@ -212,7 +257,10 @@ export function ChangesPane({
             checked={all}
             indeterminate={!all && chosen.size > 0}
             disabled={busy !== undefined || choosable.length === 0}
-            onChange={() => setPicked(new Set(all ? [] : choosable.map((f) => f.path)))}
+            onChange={() => {
+              setNotice("");
+              setPicked(new Map(all ? [] : choosable.map((f) => [f.path, f.digest])));
+            }}
           />
           <ul className="ws-changes__files">
             {files.map((file) => (
@@ -224,8 +272,9 @@ export function ChangesPane({
                 onOpen={() => setOpen(open === file.path ? undefined : file.path)}
                 chosen={chosen.has(file.path)}
                 onChoose={(on) => {
-                  const next = new Set(picked);
-                  if (on) next.add(file.path);
+                  setNotice("");
+                  const next = new Map(picked);
+                  if (on) next.set(file.path, file.digest);
                   else next.delete(file.path);
                   setPicked(next);
                 }}
@@ -235,6 +284,11 @@ export function ChangesPane({
             ))}
           </ul>
         </>
+      )}
+      {notice && (
+        <p className="ws-changes__note" role="status">
+          {notice}
+        </p>
       )}
       {problem && (
         <p className="ws-problem" role="alert">
@@ -281,6 +335,16 @@ export function ChangesPane({
         </form>
       )}
       <div className="ws-changes__step">
+        {headMoved && (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy !== undefined}
+            onClick={() => void load(true)}
+          >
+            Refresh ({view.headSha?.slice(0, 7)})
+          </Button>
+        )}
         <Step
           id={`${id}-push`}
           lock={noPush}
@@ -298,10 +362,11 @@ export function ChangesPane({
                   ...(publish ? { remote: publish.remote } : {}),
                   ...(publish?.pushedSha ? {} : { setUpstream: true }),
                   ...(view.branch ? { branch: view.branch } : {}),
-                  ...(view.headSha ? { headSha: view.headSha } : {}),
+                  ...(reviewedHead ? { headSha: reviewedHead } : {}),
                 },
               },
               (pushed) => setDone(`Pushed ${pushed.branch} to ${pushed.remote}.`),
+              true,
             )
           }
         />
@@ -416,12 +481,14 @@ function FileRow({
         <p className="ws-changes__note">
           {file.conflicted
             ? "In conflict. Resolve it in a terminal."
-            : isNested(file)
-              ? "A Git repository of its own. It can't be committed here."
-              : "This name can't be handled here. Use a terminal."}
+            : file.submodule
+              ? "A Git submodule. Commit it in a terminal."
+              : isNested(file)
+                ? "A Git repository of its own. It can't be committed here."
+                : "This name can't be handled here. Use a terminal."}
         </p>
       )}
-      {open && !isNested(file) && children}
+      {open && !isNested(file) && !file.submodule && children}
     </li>
   );
 }

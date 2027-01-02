@@ -2,8 +2,9 @@
  * What is uncommitted in one checkout, and committing chosen files from it.
  *
  * Committing follows T3 Code's GitVcsDriverCore (MIT, see THIRD_PARTY.md): the app keeps the
- * choice of files, and `git commit --only` makes the commit. There is no staging to keep in step
- * with an agent or a terminal, and Git does its own locking, signing and checks.
+ * choice of files, and `git commit --only` makes the commit. Like T3 Code / VS Code, this is a
+ * local developer Git GUI — concurrent external edits or staging in the same worktree during a
+ * commit follow standard Git semantics (governed cryptographic approval belongs to factory runs).
  */
 import { createHash } from "node:crypto";
 import { lstatSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
@@ -86,12 +87,13 @@ function parseDetailed(output: string): ParsedChanges {
       if (path) files.set(path, { path, conflicted: true });
     } else if (record.startsWith("1 ")) {
       // 1 XY sub mH mI mW hH hI path
-      const match = /^1 (.)(.) \S+ \S+ \S+ \S+ \S+ (\S+) (.+)$/s.exec(record);
-      if (!match?.[4]) continue;
+      const match = /^1 (.)(.) (\S+) \S+ \S+ \S+ \S+ (\S+) (.+)$/s.exec(record);
+      if (!match?.[5]) continue;
       const staged = kindOf(match[1]);
       const unstaged = kindOf(match[2]);
-      const indexOid = match[3];
-      const path = match[4];
+      const sub = match[3];
+      const indexOid = match[4];
+      const path = match[5];
       if (match[1] === "." && match[2] === "A" && /^0+$/.test(indexOid ?? "")) {
         intentToAdd.add(path);
       }
@@ -99,6 +101,7 @@ function parseDetailed(output: string): ParsedChanges {
         path,
         ...(staged ? { staged } : {}),
         ...(unstaged ? { unstaged } : {}),
+        ...(sub?.startsWith("S") ? { submodule: true } : {}),
       });
     }
   }
@@ -148,7 +151,9 @@ export function createWorktreeChanges(git: Git) {
     const detailed = await readDetailed(path);
     if (!detailed.ok) return detailed;
     const files = detailed.value.files.map((file) =>
-      file.conflicted ? file : { ...file, digest: fingerprintFile(path, file.path) },
+      file.conflicted || file.submodule
+        ? file
+        : { ...file, digest: fingerprintFile(path, file.path) },
     );
     return {
       ok: true,
@@ -277,6 +282,8 @@ export function createWorktreeChanges(git: Git) {
     const changed = new Map(files.map((f) => [f.path, f]));
     const gone = input.files.find((file) => !changed.has(file));
     if (gone) return fail(`${gone} has no changes any more. Look again`);
+    const sub = input.files.find((file) => changed.get(file)?.submodule);
+    if (sub) return fail(`${sub} is a Git submodule. Commit it in a terminal`);
     if (input.digests) {
       for (const file of input.files) {
         const expected = input.digests[file];

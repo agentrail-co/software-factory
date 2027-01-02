@@ -96,7 +96,7 @@ type Started =
   | { ok: true; value: DaemonPtySessionView }
   | { ok: false; error: string; worktreePath?: string };
 
-const MAX_BRANCH_ATTEMPTS = 20;
+const MAX_BRANCH_ATTEMPTS = 1000;
 const isBranchCollision = (error: string) =>
   /\bbranch\b.*\balready exists\b|already has a worktree|is already (?:used by worktree|checked out at)/i.test(
     error,

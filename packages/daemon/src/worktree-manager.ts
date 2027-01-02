@@ -414,10 +414,6 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
     return remotes.includes("origin") ? "origin" : remotes.length === 1 ? remotes[0] : undefined;
   }
 
-  const pushedHeads = new Map<string, string>();
-  const pushKey = (path: string, remote: string, branch: string) =>
-    `${realPath(path) ?? path}\0${remote}\0${branch}`;
-
   /**
    * Where the branch goes and what is there, always under its own name. What it tracks is another
    * question: a branch made from origin/main tracks that, and was never pushed.
@@ -436,8 +432,8 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
       "--quiet",
       `refs/remotes/${remote}/${branch}^{commit}`,
     ]);
-    const pushedSha = seen.ok ? seen.stdout.trim() : pushedHeads.get(pushKey(path, remote, branch));
-    if (!pushedSha) return { remote, pushedSha: null, ahead: 0, behind: 0 };
+    if (!seen.ok) return { remote, pushedSha: null, ahead: 0, behind: 0 };
+    const pushedSha = seen.stdout.trim();
     const counts = await git(path, [
       "rev-list",
       "--left-right",
@@ -711,7 +707,8 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
         await git(path, ["config", `branch.${topic.branch}.remote`, remote]);
         await git(path, ["config", `branch.${topic.branch}.merge`, ref]);
       }
-      pushedHeads.set(pushKey(path, remote, topic.branch), topic.headSha);
+      // Narrow fetch refspecs don't update refs/remotes/<remote>/<branch> on push; keep it in sync.
+      await git(path, ["update-ref", `refs/remotes/${remote}/${topic.branch}`, topic.headSha]);
       const current = await topicBranch(path);
       if (current?.branch !== topic.branch || current.headSha !== topic.headSha)
         return fail("branch changed during push");

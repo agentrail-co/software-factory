@@ -22,6 +22,7 @@ export function TaskBox({
   host,
   repos,
   repo: wanted,
+  repoSeq,
   onStarted,
   onAddRepo,
 }: {
@@ -29,6 +30,8 @@ export function TaskBox({
   repos: readonly RepoView[];
   /** The repository it was opened for. */
   repo?: string | undefined;
+  /** Bumped each time a caller explicitly requests a project, even if it is the same root. */
+  repoSeq?: number | undefined;
   onStarted: (session: DaemonPtySessionView) => void;
   onAddRepo: () => void;
 }) {
@@ -38,13 +41,14 @@ export function TaskBox({
   const [problem, setProblem] = useState("");
   const [retryWorktree, setRetryWorktree] = useState<string>();
   const field = useRef<HTMLTextAreaElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: repoSeq forces re-selection of the same root
   useEffect(() => {
     if (wanted) {
       setSetup((s) => ({ ...s, repo: wanted }));
       setRetryWorktree(undefined);
     }
     field.current?.focus();
-  }, [wanted]);
+  }, [wanted, repoSeq]);
   const repo = repos.find((r) => r.root === setup.repo) ?? repos[0];
   const change = (part: Partial<TaskSetup>) => {
     const next = { ...setup, ...part };
