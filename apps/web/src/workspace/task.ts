@@ -92,7 +92,15 @@ export function freeBranch(base: string, taken: ReadonlySet<string>): string {
   return name;
 }
 
-type Started = { ok: true; value: DaemonPtySessionView } | { ok: false; error: string };
+type Started =
+  | { ok: true; value: DaemonPtySessionView }
+  | { ok: false; error: string; worktreePath?: string };
+
+const MAX_BRANCH_ATTEMPTS = 20;
+const isBranchCollision = (error: string) =>
+  /\bbranch\b.*\balready exists\b|already has a worktree|is already (?:used by worktree|checked out at)/i.test(
+    error,
+  );
 
 /** Makes the worktree, then starts the agent in it with the task. */
 export async function startTask(
@@ -100,6 +108,7 @@ export async function startTask(
   repo: RepoView,
   setup: TaskSetup,
   prompt: string,
+  reuseWorktree?: string,
 ): Promise<Started> {
   // Asked once for each repository, by the desktop app itself (ADR-0030)
   if (!repo.directLocal) {
@@ -107,24 +116,29 @@ export async function startTask(
     if (!allowed.ok) return allowed;
   }
   const title = titleOf(prompt);
-  let worktreePath = repo.root;
-  if (setup.place === "worktree") {
+  let worktreePath = reuseWorktree ?? repo.root;
+  let createdWorktree: string | undefined = reuseWorktree;
+  if (setup.place === "worktree" && !reuseWorktree) {
     const known = await listWorktrees(host, repo.root);
     if (!known.ok) return known;
     const taken = new Set(known.value.flatMap((w) => w.branch ?? []));
-    for (;;) {
+    let created = false;
+    for (let attempt = 0; attempt < MAX_BRANCH_ATTEMPTS; attempt++) {
       const branch = freeBranch(branchFor(prompt), taken);
       const made = await createWorktree(host, { repoRoot: repo.root, branch, taskTitle: title });
       if (made.ok) {
         worktreePath = made.value.path;
+        createdWorktree = made.value.path;
+        created = true;
         break;
       }
       // A branch without a worktree isn't in the list above
-      if (!/already (?:exists|has)/.test(made.error)) return made;
+      if (!isBranchCollision(made.error)) return made;
       taken.add(branch);
     }
+    if (!created) return { ok: false, error: "Could not find a free branch name for this task." };
   }
-  return createSession(host, {
+  const session = await createSession(host, {
     profile: setup.agent,
     permissionMode: setup.permission,
     prompt: prompt.trim(),
@@ -133,4 +147,8 @@ export async function startTask(
     mode: "local_byos",
     title,
   });
+  if (!session.ok && createdWorktree) {
+    return { ...session, worktreePath: createdWorktree };
+  }
+  return session;
 }

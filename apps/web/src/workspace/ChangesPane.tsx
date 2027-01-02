@@ -61,8 +61,8 @@ export function ChangesPane({
   const [done, setDone] = useState("");
   const [busy, setBusy] = useState<"commit" | "push" | "pr">();
   const [open, setOpen] = useState<string>();
-  /** Everything is in until someone takes it out, and stays out when the list is read again. */
-  const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
+  /** Explicit user selection; initialized on first load so newly appearing files are never auto-ticked. */
+  const [picked, setPicked] = useState<ReadonlySet<string>>();
   const [message, setMessage] = useState("");
   const [signoff, setSignoff] = useState(false);
   const [title, setTitle] = useState<string>();
@@ -78,6 +78,12 @@ export function ChangesPane({
     if (mine !== turn.current) return;
     if (next.ok) {
       setView(next.value);
+      setPicked((prev) => {
+        const choosable = next.value.files.filter(canCommit).map((f) => f.path);
+        if (prev === undefined) return new Set(choosable);
+        const present = new Set(choosable);
+        return new Set([...prev].filter((p) => present.has(p)));
+      });
       setReads((n) => n + 1);
     } else setProblem(next.error);
   }, [host, path]);
@@ -107,6 +113,12 @@ export function ChangesPane({
     setPr(undefined);
     if (pushedSha) void findPr();
   }, [findPr, branch, pushedSha]);
+  // Reset the PR form whenever the checked-out branch changes so a stale title never hits another branch
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset form on branch change
+  useEffect(() => {
+    setTitle(undefined);
+    setBody("");
+  }, [branch]);
 
   async function act<C extends GitCall>(
     what: NonNullable<typeof busy>,
@@ -141,7 +153,7 @@ export function ChangesPane({
 
   const { files, publish } = view;
   const choosable = files.filter(canCommit);
-  const chosen = new Set(choosable.map((f) => f.path).filter((name) => !left.has(name)));
+  const chosen = new Set(choosable.map((f) => f.path).filter((name) => picked?.has(name)));
   const all = choosable.length > 0 && chosen.size === choosable.length;
   const noCommit = commitLock(view, chosen, message);
   const noPush = pushLock(view);
@@ -151,6 +163,10 @@ export function ChangesPane({
 
   const commit = () => {
     if (!view.branch) return;
+    const digests: Record<string, string> = {};
+    for (const file of files) {
+      if (chosen.has(file.path) && file.digest) digests[file.path] = file.digest;
+    }
     void act(
       "commit",
       {
@@ -161,12 +177,13 @@ export function ChangesPane({
           ...(signoff ? { signoff } : {}),
           files: [...chosen],
           branch: view.branch,
+          ...(Object.keys(digests).length === chosen.size ? { digests } : {}),
         },
       },
       ({ commit: sha }) => {
         lastMessage.current = message.trim();
         setMessage("");
-        setLeft(new Set());
+        setPicked(undefined);
         setDone(`Committed ${sha.slice(0, 7)}.`);
       },
     );
@@ -195,7 +212,7 @@ export function ChangesPane({
             checked={all}
             indeterminate={!all && chosen.size > 0}
             disabled={busy !== undefined || choosable.length === 0}
-            onChange={() => setLeft(new Set(all ? choosable.map((f) => f.path) : []))}
+            onChange={() => setPicked(new Set(all ? [] : choosable.map((f) => f.path)))}
           />
           <ul className="ws-changes__files">
             {files.map((file) => (
@@ -207,10 +224,10 @@ export function ChangesPane({
                 onOpen={() => setOpen(open === file.path ? undefined : file.path)}
                 chosen={chosen.has(file.path)}
                 onChoose={(on) => {
-                  const next = new Set(left);
-                  if (on) next.delete(file.path);
-                  else next.add(file.path);
-                  setLeft(next);
+                  const next = new Set(picked);
+                  if (on) next.add(file.path);
+                  else next.delete(file.path);
+                  setPicked(next);
                 }}
               >
                 <FileDiff host={host} path={path} file={file} read={reads} />
@@ -281,6 +298,7 @@ export function ChangesPane({
                   ...(publish ? { remote: publish.remote } : {}),
                   ...(publish?.pushedSha ? {} : { setUpstream: true }),
                   ...(view.branch ? { branch: view.branch } : {}),
+                  ...(view.headSha ? { headSha: view.headSha } : {}),
                 },
               },
               (pushed) => setDone(`Pushed ${pushed.branch} to ${pushed.remote}.`),
@@ -312,6 +330,9 @@ export function ChangesPane({
                   path,
                   title: shownTitle.trim(),
                   ...(body.trim() ? { body: body.trim() } : {}),
+                  ...(view.branch ? { branch: view.branch } : {}),
+                  ...(view.headSha ? { headSha: view.headSha } : {}),
+                  ...(publish?.remote ? { remote: publish.remote } : {}),
                 },
               },
               ({ number, url, headSha }) => {

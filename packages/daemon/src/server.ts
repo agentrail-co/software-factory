@@ -467,6 +467,7 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
                 remote: name,
                 setUpstream: (v) => typeof v === "boolean",
                 branch: (branch) => !!parseWorktreeCreateRequest({ repoRoot: "/", branch }),
+                headSha: (v) => typeof v === "string" && /^[0-9a-f]{40,64}$/.test(v),
               },
             ) as WorktreePushRequest;
             const { path } = await worktreeAt(body.path);
@@ -478,6 +479,9 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
             {
               body: (v) => typeof v === "string" && !v.includes("\0"),
               baseRef: (branch) => !!parseWorktreeCreateRequest({ repoRoot: "/", branch }),
+              branch: (branch) => !!parseWorktreeCreateRequest({ repoRoot: "/", branch }),
+              headSha: (v) => typeof v === "string" && /^[0-9a-f]{40,64}$/.test(v),
+              remote: name,
             },
           ) as WorktreeDraftPrRequest;
           const { path } = await worktreeAt(body.path);

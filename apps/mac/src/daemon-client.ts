@@ -40,7 +40,7 @@ export type LaunchProfile = "shell" | "claude-code" | "codex" | "opencode" | "ge
  */
 const PERMISSION_ARGS: Partial<Record<LaunchProfile, Record<PermissionMode, readonly string[]>>> = {
   codex: {
-    supervised: ["--sandbox", "read-only", "--ask-for-approval", "untrusted"],
+    supervised: ["--sandbox", "read-only", "--ask-for-approval", "on-request"],
     auto_accept_edits: ["--sandbox", "workspace-write", "--ask-for-approval", "on-request"],
     auto: ["--approve-for-me"],
     full_access: ["--dangerously-bypass-approvals-and-sandbox"],
@@ -231,10 +231,12 @@ export function daemonRequest(
     case "worktrees.push": {
       const body = c.request;
       if (
-        !isPlainClosedRecord(body, ["path"], ["remote", "setUpstream", "branch"]) ||
+        !isPlainClosedRecord(body, ["path"], ["remote", "setUpstream", "branch", "headSha"]) ||
         !isPath(body.path) ||
         ("remote" in body && !name(body.remote)) ||
         ("branch" in body && !parseWorktreeCreateRequest({ repoRoot: "/", branch: body.branch })) ||
+        ("headSha" in body &&
+          (typeof body.headSha !== "string" || !/^[0-9a-f]{40,64}$/.test(body.headSha))) ||
         ("setUpstream" in body && typeof body.setUpstream !== "boolean")
       )
         return;
@@ -243,11 +245,20 @@ export function daemonRequest(
     case "worktrees.pr": {
       const body = c.request;
       if (
-        !isPlainClosedRecord(body, ["path", "title"], ["body", "baseRef"]) ||
+        !isPlainClosedRecord(
+          body,
+          ["path", "title"],
+          ["body", "baseRef", "branch", "headSha", "remote"],
+        ) ||
         !isPath(body.path) ||
         !text(65536)(body.title) ||
         ("body" in body && (typeof body.body !== "string" || body.body.includes("\0"))) ||
-        ("baseRef" in body && !parseWorktreeCreateRequest({ repoRoot: "/", branch: body.baseRef }))
+        ("baseRef" in body &&
+          !parseWorktreeCreateRequest({ repoRoot: "/", branch: body.baseRef })) ||
+        ("branch" in body && !parseWorktreeCreateRequest({ repoRoot: "/", branch: body.branch })) ||
+        ("headSha" in body &&
+          (typeof body.headSha !== "string" || !/^[0-9a-f]{40,64}$/.test(body.headSha))) ||
+        ("remote" in body && !name(body.remote))
       )
         return;
       return { method: "POST", path: "/worktrees/pr", body };

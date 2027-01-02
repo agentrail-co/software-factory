@@ -37,9 +37,10 @@ export function targetDocument(data: unknown): string {
   const name = (checked.value as { metadata: { name: string } }).metadata.name;
   return safePath(`${dirs[kind as keyof typeof dirs]}/${name}.yaml`);
 }
-function inputs(source: string): string[] {
+function inputs(source: string, isRoot = true): string[] {
   if (!regular(source).isDirectory()) return [source];
-  const workspace = basename(source) === ".factory" || !!stat(join(source, "factory.yaml"));
+  const workspace =
+    isRoot && (basename(source) === ".factory" || !!stat(join(source, "factory.yaml")));
   return readdirSync(source)
     .sort()
     .flatMap((name) => {
@@ -48,7 +49,7 @@ function inputs(source: string): string[] {
       // The workspace daemon's own file, which is no factory document
       if (workspace && isWorktreeConfigFile(name)) return [];
       const path = join(source, name);
-      if (regular(path).isDirectory()) return inputs(path);
+      if (regular(path).isDirectory()) return inputs(path, false);
       return /\.(ya?ml|json)$/i.test(name) ? [path] : [];
     });
 }

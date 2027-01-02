@@ -36,9 +36,13 @@ export function TaskBox({
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+  const [retryWorktree, setRetryWorktree] = useState<string>();
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
-    if (wanted) setSetup((s) => ({ ...s, repo: wanted }));
+    if (wanted) {
+      setSetup((s) => ({ ...s, repo: wanted }));
+      setRetryWorktree(undefined);
+    }
     field.current?.focus();
   }, [wanted]);
   const repo = repos.find((r) => r.root === setup.repo) ?? repos[0];
@@ -46,17 +50,24 @@ export function TaskBox({
     const next = { ...setup, ...part };
     setSetup(next);
     saveSetup(next);
+    if (part.repo !== undefined || part.place !== undefined) setRetryWorktree(undefined);
   };
   const send = async () => {
     if (!repo || !text.trim() || busy) return;
     setBusy(true);
     setProblem("");
-    const started = await startTask(host, repo, setup, text).catch((error: unknown) => ({
-      ok: false as const,
-      error: error instanceof Error ? error.message : String(error),
-    }));
+    const started = await startTask(host, repo, setup, text, retryWorktree).catch(
+      (error: unknown) => ({
+        ok: false as const,
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
     setBusy(false);
-    if (!started.ok) return setProblem(started.error);
+    if (!started.ok) {
+      if ("worktreePath" in started && started.worktreePath) setRetryWorktree(started.worktreePath);
+      return setProblem(started.error);
+    }
+    setRetryWorktree(undefined);
     setText("");
     onStarted(started.value);
   };

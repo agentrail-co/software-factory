@@ -8,6 +8,8 @@ import {
   type DaemonSessionMode,
   type DaemonTrustTier,
   isDaemonTrustTier,
+  isPermissionMode,
+  type PermissionMode,
   type RunSummary,
 } from "@agentrail/contracts";
 import type { SemanticStatusKey } from "@agentrail/design-tokens";
@@ -46,6 +48,7 @@ export type LiveSession = {
   workflow?: string;
   mode: LiveSessionMode;
   trustTier?: DaemonTrustTier;
+  permissionMode?: PermissionMode;
   status: LiveSessionStatus;
   statusLabel: string;
   statusKey: SemanticStatusKey;
@@ -64,6 +67,19 @@ export const MODE_LABELS: Record<LiveSessionMode, string> = {
   direct_local: "Full access",
   ssh: "SSH",
 };
+
+export const PERMISSION_LABELS: Record<PermissionMode, string> = {
+  supervised: "Supervised",
+  auto_accept_edits: "Auto-accept edits",
+  auto: "Auto",
+  full_access: "Full access",
+};
+
+export function sessionModeLabel(session: Pick<LiveSession, "mode" | "permissionMode">): string {
+  return session.permissionMode
+    ? PERMISSION_LABELS[session.permissionMode]
+    : MODE_LABELS[session.mode];
+}
 
 /** What the short name leaves out and a person has to know (ADR-0033). */
 export const MODE_NOTES: Partial<Record<LiveSessionMode, string>> = {
@@ -133,6 +149,7 @@ export function fromDesktopSession(
   host: { hostId: string; hostName: string; connected: boolean },
 ): LiveSession {
   const trustTier = isDaemonTrustTier(view.trustTier) ? view.trustTier : undefined;
+  const permissionMode = isPermissionMode(view.permissionMode) ? view.permissionMode : undefined;
   const mode = Object.hasOwn(desktopModes, view.mode) ? desktopModes[view.mode] : "unknown";
   let current: Status;
   if (view.status === "exited") {
@@ -156,6 +173,7 @@ export function fromDesktopSession(
     ...(view.branch ? { branch: view.branch } : {}),
     mode: mode === "sandbox" && trustTier === "local_isolated_subscription" ? trustTier : mode,
     ...(trustTier ? { trustTier } : {}),
+    ...(permissionMode ? { permissionMode } : {}),
     ...current,
     unread: view.unreadCount > 0,
     updatedAt: view.lastActivityAt,

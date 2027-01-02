@@ -111,13 +111,59 @@ describe("committing chosen files", () => {
     expect(git(repo, "log", "--format=%s", `${head}..topic`)).toBe("theirs");
   });
 
-  it("leaves new files unknown to Git when the commit fails", async () => {
+  it("leaves new files unknown to Git when the commit fails, without touching existing intent-to-add", async () => {
     const { repo, write, commit } = setup();
     write("new", "x\n");
+    write("pre-ita", "y\n");
+    git(repo, "add", "-N", "pre-ita");
     git(repo, "config", "commit.gpgSign", "true");
     git(repo, "config", "gpg.program", "/usr/bin/false");
-    expect((await commit(["new"])).ok).toBe(false);
-    expect(git(repo, "status", "--porcelain")).toBe("?? new");
+    expect((await commit(["new", "pre-ita"])).ok).toBe(false);
+    const status = git(repo, "status", "--porcelain=v2");
+    expect(status).toContain("? new");
+    expect(status).toMatch(/^1 \.A .* pre-ita$/m);
+  });
+
+  it("shows replacement text in fileDiff after staged deletion and on unborn branches", async () => {
+    const { repo, write, manager } = setup();
+    git(repo, "rm", "-q", "a");
+    write("a", "replacement\n");
+    const recreated = value(await manager.diff(repo, false, "a"));
+    expect(recreated.unifiedDiff).toContain("-one");
+    expect(recreated.unifiedDiff).toContain("+replacement");
+
+    const fresh = join(temps.make(), "unborn");
+    mkdirSync(fresh);
+    git(fresh, "init", "-q", "-b", "topic");
+    git(fresh, "config", "user.name", "Test");
+    git(fresh, "config", "user.email", "test@example.com");
+    writeFileSync(join(fresh, "f"), "staged\n");
+    git(fresh, "add", "f");
+    writeFileSync(join(fresh, "f"), "edited-after-stage\n");
+    const unborn = value(await manager.diff(fresh, false, "f"));
+    expect(unborn.unifiedDiff).toContain("+edited-after-stage");
+  });
+
+  it("refuses stale file digests and enforces branch guard on legacy staged commits", async () => {
+    const { repo, write, look, manager } = setup();
+    write("a", "v1\n");
+    const snap = await look();
+    const digest = snap.files.find((f) => f.path === "a")?.digest;
+    expect(digest).toMatch(/^[0-9a-f]{64}$/);
+    write("a", "v2\n");
+    expect(
+      await manager.commitWorktree(repo, {
+        message: "m",
+        files: ["a"],
+        branch: "topic",
+        digests: { a: digest as string },
+      }),
+    ).toMatchObject({ ok: false, error: expect.stringContaining("changed since you reviewed it") });
+
+    git(repo, "add", "a");
+    expect(
+      await manager.commitWorktree(repo, { message: "legacy", branch: "other-branch" }),
+    ).toMatchObject({ ok: false, error: expect.stringContaining("no longer checked out") });
   });
 
   it("runs no hooks, and works in a linked worktree and before the first commit", async () => {
@@ -177,6 +223,45 @@ describe("where a branch is pushed", () => {
       ahead: 0,
       behind: 0,
     });
+    // Refuses stale headSha on push and remembers pushedSha even under narrow fetch refspecs
+    const staleSha = git(repo, "rev-parse", "HEAD~1");
+    expect(
+      await manager.push({ path: repo, remote: "fork", branch: "topic", headSha: staleSha }),
+    ).toMatchObject({ ok: false, error: expect.stringContaining("new commits were added") });
+
+    const narrow = remote("narrow");
+    git(repo, "config", "remote.narrow.fetch", "+refs/heads/main:refs/remotes/narrow/main");
+    git(repo, "config", "branch.topic.pushRemote", "narrow");
+    expect(
+      value(await manager.push({ path: repo, remote: "narrow", branch: "topic", headSha: head }))
+        .headSha,
+    ).toBe(head);
+    expect(git(narrow, "rev-parse", "topic")).toBe(head);
+    expect((await look()).publish).toEqual({
+      remote: "narrow",
+      pushedSha: head,
+      ahead: 0,
+      behind: 0,
+    });
+
+    // draftPr rejects branch, commit, and remote mismatches before calling gh
+    expect(await manager.draftPr({ path: repo, title: "t", branch: "other" })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("no longer checked out"),
+    });
+    expect(
+      await manager.draftPr({ path: repo, title: "t", branch: "topic", headSha: staleSha }),
+    ).toMatchObject({ ok: false, error: expect.stringContaining("new commits were added") });
+    expect(
+      await manager.draftPr({
+        path: repo,
+        title: "t",
+        branch: "topic",
+        headSha: head,
+        remote: "fork",
+      }),
+    ).toMatchObject({ ok: false, error: expect.stringContaining("publish remote changed") });
+
     // This repository itself, or an address instead of a name
     for (const odd of [".", "https://example.com/x.git"]) {
       git(repo, "config", "branch.topic.pushRemote", odd);

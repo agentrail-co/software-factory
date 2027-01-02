@@ -414,6 +414,10 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
     return remotes.includes("origin") ? "origin" : remotes.length === 1 ? remotes[0] : undefined;
   }
 
+  const pushedHeads = new Map<string, string>();
+  const pushKey = (path: string, remote: string, branch: string) =>
+    `${realPath(path) ?? path}\0${remote}\0${branch}`;
+
   /**
    * Where the branch goes and what is there, always under its own name. What it tracks is another
    * question: a branch made from origin/main tracks that, and was never pushed.
@@ -432,8 +436,8 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
       "--quiet",
       `refs/remotes/${remote}/${branch}^{commit}`,
     ]);
-    if (!seen.ok) return { remote, pushedSha: null, ahead: 0, behind: 0 };
-    const pushedSha = seen.stdout.trim();
+    const pushedSha = seen.ok ? seen.stdout.trim() : pushedHeads.get(pushKey(path, remote, branch));
+    if (!pushedSha) return { remote, pushedSha: null, ahead: 0, behind: 0 };
     const counts = await git(path, [
       "rev-list",
       "--left-right",
@@ -673,12 +677,14 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
       return { ok: true, value: { path, ...read.value, publish } };
     },
 
-    async push({ path, remote: asked, setUpstream = false, branch }) {
+    async push({ path, remote: asked, setUpstream = false, branch, headSha }) {
       const topic = await topicBranch(path);
       if (branch !== undefined && topic?.branch !== branch)
         return fail(`could not push: ${branch} is no longer checked out here`);
       if (!topic)
         return fail("could not push: main, master and a detached HEAD aren't pushed from here");
+      if (headSha !== undefined && topic.headSha !== headSha)
+        return fail("could not push: new commits were added since you reviewed this branch");
       const remote = asked ?? (await pushRemote(path, topic.branch));
       if (!remote)
         return fail("could not push: this repository has no remote to push this branch to");
@@ -696,23 +702,35 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
         "push",
         "--no-force",
         "--no-recurse-submodules",
-        ...(setUpstream ? ["--set-upstream"] : []),
         "--",
         remote,
-        `${ref}:${ref}`,
+        `${topic.headSha}:${ref}`,
       ]);
       if (!result.ok) return pushProblem(result, remote);
+      if (setUpstream) {
+        await git(path, ["config", `branch.${topic.branch}.remote`, remote]);
+        await git(path, ["config", `branch.${topic.branch}.merge`, ref]);
+      }
+      pushedHeads.set(pushKey(path, remote, topic.branch), topic.headSha);
       const current = await topicBranch(path);
       if (current?.branch !== topic.branch || current.headSha !== topic.headSha)
         return fail("branch changed during push");
       return { ok: true, value: { path, remote, ...topic } };
     },
 
-    async draftPr({ path, title, body = "", baseRef }) {
+    async draftPr({ path, title, body = "", baseRef, branch, headSha, remote: expectedRemote }) {
       const topic = await topicBranch(path);
+      if (branch !== undefined && topic?.branch !== branch)
+        return fail(`could not open a pull request: ${branch} is no longer checked out here`);
       if (!topic)
         return fail("could not open a pull request: switch to a branch other than main first");
+      if (headSha !== undefined && topic.headSha !== headSha)
+        return fail(
+          "could not open a pull request: new commits were added since you reviewed this branch",
+        );
       const target = await publishTarget(path, topic.branch, topic.headSha);
+      if (expectedRemote !== undefined && target?.remote !== expectedRemote)
+        return fail("could not open a pull request: the publish remote changed");
       if (target?.pushedSha !== topic.headSha)
         return fail("push the current commit before opening a draft PR");
       // A bare branch name means the repository the pull request goes to. From a fork, the
@@ -819,12 +837,26 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
     },
 
     async commitWorktree(path, input) {
-      const { message, all = false, signoff = false, allowHooks = false, files, branch } = input;
+      const {
+        message,
+        all = false,
+        signoff = false,
+        allowHooks = false,
+        files,
+        branch,
+        digests,
+      } = input;
       if (!isBoundedText(message, 65_536)) return fail("the commit message is empty or too long");
       if (files) {
         const made = await changes.commitFiles(
           path,
-          { message, signoff, files, ...(branch === undefined ? {} : { branch }) },
+          {
+            message,
+            signoff,
+            files,
+            ...(branch === undefined ? {} : { branch }),
+            ...(digests === undefined ? {} : { digests }),
+          },
           allowHooks,
           (args, stdin) => git(path, ["commit", "--quiet", ...args], { allowHooks, stdin }),
         );
@@ -833,6 +865,12 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
         return tip.ok
           ? { ok: true, value: { commit: tip.stdout.trim() } }
           : problem("could not read the new commit", tip);
+      }
+      if (branch !== undefined) {
+        const current = await git(path, ["symbolic-ref", "--short", "--quiet", "HEAD"]);
+        const actual = current.ok ? current.stdout.trim() : null;
+        if (actual !== branch)
+          return fail(`${branch} is no longer checked out here. Nothing was committed`);
       }
       if (all) {
         const staged = await git(path, ["add", "--all"]);

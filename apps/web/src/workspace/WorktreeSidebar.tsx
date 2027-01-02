@@ -60,15 +60,34 @@ export function WorktreeSidebar({ groups, local, onOpenRun, selected }: SidebarP
           <header className="ws-repo__head">
             <h3 title={group.root ?? group.name}>{group.name}</h3>
             {local && group.root && (
-              <button
-                type="button"
-                className="ws-icon-button"
-                aria-label={`New task in ${group.name}`}
-                title="New task"
-                onClick={() => local.onNewTask(group.root)}
-              >
-                <Icon name="plus" />
-              </button>
+              <>
+                <Menu
+                  label={`More for ${group.name}`}
+                  align="end"
+                  onPick={(id) => {
+                    const root = group.root;
+                    if (!root) return;
+                    if (id === "changes") local.onOpenChanges?.(root);
+                    else if (id === "terminal")
+                      void local.onTerminal(group, root).then(report("No terminal was opened"));
+                  }}
+                  items={[
+                    ...(local.onOpenChanges ? [{ id: "changes", label: "Changes" }] : []),
+                    { id: "terminal", label: "Open a terminal here" },
+                  ]}
+                >
+                  <Icon name="more" />
+                </Menu>
+                <button
+                  type="button"
+                  className="ws-icon-button"
+                  aria-label={`New task in ${group.name}`}
+                  title="New task"
+                  onClick={() => local.onNewTask(group.root)}
+                >
+                  <Icon name="plus" />
+                </button>
+              </>
             )}
           </header>
           <ul>
@@ -156,8 +175,15 @@ function WorktreeItem({
         <Icon name="more" />
       </Menu>
     );
-  // The main checkout is where the project itself is, and says so only when something is in it
-  if (sessions.length === 0 && !row.run && worktree.main && row.changes === 0) return null;
+  // The main checkout is where the project itself is; show a row when it has work or unpushed commits
+  if (
+    sessions.length === 0 &&
+    !row.run &&
+    worktree.main &&
+    row.changes === 0 &&
+    !(status && (status.ahead > 0 || status.behind > 0))
+  )
+    return null;
   const changes = row.changes > 0 && (
     <span className="ws-count" title={`${row.changes} changed files`}>
       {row.changes}

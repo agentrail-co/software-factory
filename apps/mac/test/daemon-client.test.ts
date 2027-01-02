@@ -68,7 +68,7 @@ describe("daemonRequest", () => {
     expect(
       daemonRequest({ ...base, profile: "codex", permissionMode: "supervised" })?.body,
     ).toMatchObject({
-      command: ["codex", "--sandbox", "read-only", "--ask-for-approval", "untrusted"],
+      command: ["codex", "--sandbox", "read-only", "--ask-for-approval", "on-request"],
     });
     expect(
       daemonRequest({ ...base, profile: "codex", permissionMode: "auto_accept_edits" })?.body,

@@ -43,3 +43,26 @@ it("is no factory document to any reader, however its name is spelled", async ()
     );
   }
 });
+
+it("keeps nested gates named worktree.yaml even alongside gates/factory.yaml", async () => {
+  const root = factory("worktree.yaml");
+  rmSync(join(root, "factory.yaml"));
+  const gatesDir = join(root, "gates");
+  mkdirSync(gatesDir);
+  const gate = (name: string) =>
+    `apiVersion: factory/v1beta1\nkind: Gate\nmetadata: { name: ${name} }\nspec:\n  kind: builtin.diff_limits\n  max_files: 40\n  max_lines: 1500\n  enforcement: soft_mandatory\n`;
+  writeFileSync(join(gatesDir, "factory.yaml"), gate("factory"));
+  writeFileSync(join(gatesDir, "worktree.yaml"), gate("worktree"));
+  const result = await applyConfig(
+    join(factory(), ".."),
+    root,
+    async () => ({ ok: true }) as never,
+    true,
+  );
+  expect(result).toMatchObject({ ok: true });
+  if (result.ok) {
+    const paths = result.value.map((c) => c.path);
+    expect(paths).toContain("gates/factory.yaml");
+    expect(paths).toContain("gates/worktree.yaml");
+  }
+});

@@ -144,6 +144,8 @@ export type WorktreeChange = {
   unstaged?: WorktreeChangeKind;
   /** Left by a merge. Neither side counts until someone resolves it. */
   conflicted?: true;
+  /** Working-tree fingerprint at the time this snapshot was read. */
+  digest?: string;
 };
 /** What is uncommitted in a checkout, and where its branch is pushed. */
 export type WorktreeChangesView = {
@@ -171,6 +173,8 @@ export type WorktreeCommitRequest = {
   files?: string[];
   /** Refused when another branch is checked out by now. */
   branch?: string;
+  /** Reviewed working-tree digests for `files`. Refused if any file changed since review. */
+  digests?: Record<string, string>;
 };
 export type WorktreePushRequest = {
   path: string;
@@ -178,6 +182,8 @@ export type WorktreePushRequest = {
   setUpstream?: boolean;
   /** Refused when another branch is checked out by now. */
   branch?: string;
+  /** Refused when HEAD moved since review; pushes this exact commit. */
+  headSha?: GitSha;
 };
 export type WorktreePushResult = { path: string; remote: string; branch: string; headSha: GitSha };
 export type WorktreeDraftPrRequest = {
@@ -185,6 +191,10 @@ export type WorktreeDraftPrRequest = {
   title: string;
   body?: string;
   baseRef?: string;
+  /** Refused when another branch, commit, or remote is active by now. */
+  branch?: string;
+  headSha?: GitSha;
+  remote?: string;
 };
 export type WorktreeDraftPrResult = { path: string; number: number; url: string; headSha: GitSha };
 /** The open pull request of the checkout's branch, as the forge knows it. */
@@ -198,7 +208,13 @@ export type WorktreeGateRunResult = { path: string; headSha: GitSha; gates: Gate
 
 /** Hook consent is always a host decision. */
 export function parseWorktreeCommitRequest(value: unknown): WorktreeCommitRequest | undefined {
-  if (!isPlainClosedRecord(value, ["path", "message"], ["all", "signoff", "files", "branch"]))
+  if (
+    !isPlainClosedRecord(
+      value,
+      ["path", "message"],
+      ["all", "signoff", "files", "branch", "digests"],
+    )
+  )
     return;
   const { path, message } = value;
   if (
@@ -214,7 +230,7 @@ export function parseWorktreeCommitRequest(value: unknown): WorktreeCommitReques
     if (typeof value[key] !== "boolean") return;
     request[key] = value[key];
   }
-  const { files, branch } = value;
+  const { files, branch, digests } = value;
   if (Object.hasOwn(value, "files")) {
     if (!isClosedArray(files, 100_000, isRepositoryRelativePath) || !files.length || request.all)
       return;
@@ -223,6 +239,23 @@ export function parseWorktreeCommitRequest(value: unknown): WorktreeCommitReques
   if (Object.hasOwn(value, "branch")) {
     if (!isRef(branch)) return;
     request.branch = branch;
+  }
+  if (Object.hasOwn(value, "digests")) {
+    if (!request.files || !digests || typeof digests !== "object" || Array.isArray(digests)) return;
+    const keys = Object.keys(digests);
+    if (keys.length > 100_000 || !isPlainClosedRecord(digests, keys)) return;
+    const parsed: Record<string, string> = {};
+    for (const key of keys) {
+      const digest = (digests as Record<string, unknown>)[key];
+      if (
+        !isRepositoryRelativePath(key) ||
+        typeof digest !== "string" ||
+        !/^(?:[0-9a-f]{64}|deleted|dir)$/.test(digest)
+      )
+        return;
+      parsed[key] = digest;
+    }
+    request.digests = parsed;
   }
   return request;
 }

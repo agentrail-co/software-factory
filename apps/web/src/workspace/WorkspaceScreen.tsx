@@ -363,6 +363,7 @@ function Workspace({
   const addRepo = async () => {
     const result = await host?.repos.add();
     if (result && !result.ok) toast.error("No project was added", { description: result.error });
+    else if (result?.ok) setComposing({ repo: result.value.root });
     reloadWorktrees();
   };
   const newTask = (repoRoot?: string) => {
@@ -401,6 +402,19 @@ function Workspace({
     },
     onRemoveSession: async (id: string) => {
       const result = await removeSession(host, id);
+      if (result.ok) {
+        setLayout((currentLayout) => {
+          let next = currentLayout;
+          for (const pane of panes(currentLayout.root)) {
+            for (const tab of pane.tabs) {
+              if (tab.content.kind === "session" && tab.content.sessionId === id) {
+                next = closeTab(next, tab.id);
+              }
+            }
+          }
+          return next;
+        });
+      }
       reloadSessions();
       return result;
     },

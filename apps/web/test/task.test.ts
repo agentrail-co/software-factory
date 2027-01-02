@@ -114,4 +114,60 @@ describe("task setup and naming", () => {
       title: "Fix login",
     });
   });
+
+  it("does not loop on non-collision errors and returns worktreePath when session start fails", async () => {
+    let creates = 0;
+    const host: WorkspaceHost = {
+      kind: "desktop",
+      daemon: {
+        async call(call) {
+          if (call.op === "worktrees.list") return { ok: true, value: { worktrees: [] } };
+          if (call.op === "worktrees.create") {
+            creates++;
+            return { ok: false, error: 'worktree.yaml: unknown key "already exists"' };
+          }
+          return { ok: false, error: "unexpected" };
+        },
+        stream: () => () => {},
+      },
+      repos: {
+        list: async () => [],
+        add: async () => ({ ok: true, value: { root: "/repo", directLocal: true } }),
+        allowDirectLocal: async () => ({ ok: true, value: undefined }),
+      },
+    };
+    const badConfig = await startTask(
+      host,
+      { root: "/repo", directLocal: true },
+      { agent: "claude-code", permission: "auto", place: "worktree" },
+      "Example",
+    );
+    expect(badConfig.ok).toBe(false);
+    expect(creates).toBe(1);
+
+    const retryHost: WorkspaceHost = {
+      ...host,
+      daemon: {
+        async call(call) {
+          if (call.op === "worktrees.list") return { ok: true, value: { worktrees: [] } };
+          if (call.op === "worktrees.create") {
+            return {
+              ok: true,
+              value: { worktree: { path: "/repo-wt-once", branch: "agent/ex", main: false } },
+            };
+          }
+          if (call.op === "sessions.create") return { ok: false, error: "agent failed" };
+          return { ok: false, error: "unexpected" };
+        },
+        stream: () => () => {},
+      },
+    };
+    const failed = await startTask(
+      retryHost,
+      { root: "/repo", directLocal: true },
+      { agent: "claude-code", permission: "auto", place: "worktree" },
+      "Ex",
+    );
+    expect(failed).toEqual({ ok: false, error: "agent failed", worktreePath: "/repo-wt-once" });
+  });
 });
