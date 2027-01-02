@@ -274,6 +274,29 @@ describe("saving", () => {
     expect(session.get().buffers[0]?.content).toBe("two");
   });
 
+  it("only proposes a file that a direct save would put somewhere else", async () => {
+    const warning = {
+      severity: "warning" as const,
+      path: "gates/types.yml",
+      pointer: "/metadata/name",
+      code: "wrong-file",
+      message: "this document belongs in gates/types.yaml",
+    };
+    const server = fakeServer(
+      { "gates/types.yml": "one" },
+      {
+        validate: async () => ({
+          ok: true,
+          value: { ok: true, diagnostics: [warning], changes: [] },
+        }),
+      },
+    );
+    const session = await editing(server, "gates/types.yml", "two");
+    await session.validate();
+    expect(saveBlock(session.get(), "atomic", MODES)).toContain("pull request");
+    expect(saveBlock(session.get(), "pr", MODES)).toBeNull();
+  });
+
   it("only proposes the protected paths, and refuses errors, policy and missing rights", async () => {
     const server = fakeServer({ [PROTECTED_PATHS]: "x" });
     const session = await editing(server, PROTECTED_PATHS, "y");

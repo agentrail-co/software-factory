@@ -186,6 +186,18 @@ export function confinedPath(factoryRoot: string, relPath: string): string | nul
   return target;
 }
 
+/**
+ * The existing file that a new `path` opens, when it's spelled differently: a disk that ignores
+ * case has one file for `agents/Reviewer.md` and `agents/reviewer.md`.
+ */
+function sameFile(factoryRoot: string, path: string): string | undefined {
+  const file = join(factoryRoot, path);
+  if (!existsSync(file)) return undefined;
+  const real = relative(realpathSync.native(factoryRoot), realpathSync.native(file));
+  const found = real.replaceAll(sep, "/");
+  return found === path || found.startsWith("..") ? undefined : found;
+}
+
 function parseAgentFrontmatter(
   content: string,
 ): { ok: true; meta: Record<string, unknown>; body: string } | { ok: false; error: string } {
@@ -343,6 +355,15 @@ export function validateOverlay(
       }
     }
     const existing = merged.get(norm);
+    const taken = factoryRoot && existing === undefined && sameFile(factoryRoot, norm);
+    if (taken)
+      diagnostics.push({
+        severity: "error",
+        path: norm,
+        pointer: "",
+        code: "same-file",
+        message: `This would overwrite ${taken}, which is the same file on this disk. Open that file to edit it, or use another name.`,
+      });
     const action: ConfigPlanChange["action"] =
       existing === undefined ? "create" : existing === edit.content ? "unchanged" : "update";
     changes.push({ path: norm, action, diff: lineDiff(existing, edit.content) });
@@ -757,8 +778,12 @@ export function configStudioRoutes(
     );
     const result = validateOverlay(factoryRoot, files);
     const diagnostics = [...result.diagnostics];
+    // A pull request takes the paths as they are, so where one is possible this only warns.
+    const severity: ConfigDiagnostic["severity"] = supportedModes.includes("pr")
+      ? "warning"
+      : "error";
     if (factoryRoot && !diagnostics.some((d) => d.severity === "error"))
-      diagnostics.push(...misplacedEdits(factoryRoot, files));
+      diagnostics.push(...misplacedEdits(factoryRoot, files).map((d) => ({ ...d, severity })));
     let policyImpacts: TeamPolicyImpact[] | undefined;
     if (body.checkTeamPolicy && opts.teamPolicy) {
       const policy = await opts.teamPolicy();

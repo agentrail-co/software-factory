@@ -1,4 +1,5 @@
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -6,6 +7,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,7 +18,7 @@ import {
   type ConfigValidateResponse,
 } from "@agentrail/contracts";
 import { afterEach, describe, expect, it } from "vitest";
-import { applyYamlEdits } from "../src/config-routes.ts";
+import { applyYamlEdits, type ConfigStudioOptions } from "../src/config-routes.ts";
 import { createApp, LOCAL_OWNER, memorySource } from "../src/index.ts";
 
 const temps: string[] = [];
@@ -59,7 +61,7 @@ const FILES: Record<string, string> = {
 };
 
 const ORIGIN = "http://127.0.0.1:43110";
-function studio() {
+function studio(options: Pick<ConfigStudioOptions, "proposePr"> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "sf-studio-path-"));
   temps.push(dir);
   const root = join(dir, ".factory");
@@ -72,7 +74,7 @@ function studio() {
     version: "0.0.0",
     me: LOCAL_OWNER,
     port: () => 43110,
-    configStudio: { factoryDir: dir },
+    configStudio: { factoryDir: dir, ...options },
   });
   const post = async (route: string, body: object) => {
     const headers = { host: "127.0.0.1:43110", origin: ORIGIN, "content-type": "application/json" };
@@ -80,14 +82,18 @@ function studio() {
     const res = await app.fetch(new Request(`${ORIGIN}${route}`, init));
     return { status: res.status, body: await res.json() };
   };
+  const save =
+    (mode: "atomic" | "pr") =>
+    async (...files: { path: string; content: string }[]) => {
+      const { status, body } = await post(API_ROUTES.configApply, { mode, files });
+      return { status, body: body as ConfigApplyResponse & { error?: string } };
+    };
   return {
     root,
     validate: async (...files: { path: string; content: string }[]) =>
       (await post(API_ROUTES.configValidate, { files })).body as ConfigValidateResponse,
-    apply: async (...files: { path: string; content: string }[]) => {
-      const { status, body } = await post(API_ROUTES.configApply, { mode: "atomic", files });
-      return { status, body: body as ConfigApplyResponse & { error?: string } };
-    },
+    apply: save("atomic"),
+    propose: save("pr"),
     /** Every file in `.factory/` with its text. */
     disk: () =>
       Object.fromEntries(
@@ -189,6 +195,63 @@ describe("the file that Config Studio applies an edit to", () => {
     });
     const { "gates/lint.yaml": moved, ...others } = FILES;
     expect(disk()).toEqual({ ...others, "gates/moved.yml": moved });
+  });
+
+  it("only warns when a pull request could take the path as it is", async () => {
+    const proposed: string[] = [];
+    const { validate, apply, propose, disk } = studio({
+      proposePr: async ({ files, branch, title }) => {
+        proposed.push(...files.map((f) => f.path));
+        return { branch, title, status: "prepared" };
+      },
+    });
+    const gate = { path: "gates/types.yml", content: GATE.replace("name: lint", "name: types") };
+    const checked = await validate(gate);
+    expect(checked.ok).toBe(true);
+    expect(checked.diagnostics).toMatchObject([
+      { severity: "warning", path: gate.path, code: "wrong-file" },
+    ]);
+    expect((await apply(gate)).status).toBe(422);
+    expect(disk()).toEqual(FILES);
+    expect((await propose(gate)).status).toBe(200);
+    expect(proposed).toEqual([gate.path]);
+  });
+
+  it("refuses a new path that opens an existing file", async () => {
+    const { root, validate, apply, propose, disk } = studio({
+      proposePr: async ({ branch, title }) => ({ branch, title, status: "prepared" }),
+    });
+    const old = `${AGENT}Be brief.\n`;
+    mkdirSync(join(root, "agents"));
+    writeFileSync(join(root, "agents/Reviewer.md"), old);
+    const file = { path: "agents/reviewer.md", content: AGENT };
+    // A disk that ignores case has one file here. Any other has room for both, so link them.
+    if (!existsSync(join(root, file.path))) {
+      const both = { ...FILES, "agents/Reviewer.md": old, [file.path]: AGENT };
+      expect((await validate(file)).ok).toBe(true);
+      expect((await apply(file)).status).toBe(200);
+      expect(disk()).toEqual(both);
+      rmSync(join(root, file.path));
+      symlinkSync("Reviewer.md", join(root, file.path));
+    }
+    const before = disk();
+    const checked = await validate(file);
+    expect(checked.ok).toBe(false);
+    expect(checked.diagnostics).toMatchObject([{ path: file.path, code: "same-file" }]);
+    expect(checked.diagnostics[0]?.message).toContain("agents/Reviewer.md");
+    expect((await apply(file)).status).toBe(422);
+    expect((await propose(file)).status).toBe(422);
+    expect(disk()).toEqual(before);
+  });
+
+  it("refuses a path that isn't spelled like the files in the tree", async () => {
+    const { apply, disk } = studio();
+    for (const path of ["agents/reviewer.md ", "agents\\reviewer.md", "/agents/reviewer.md"])
+      expect((await apply({ path, content: AGENT })).status).toBe(400);
+    const content = GATE.replace("name: lint", "name: types");
+    for (const path of ["gates/types.yaml ", "gates\\types.yaml", "/gates/types.yaml"])
+      expect((await apply({ path, content })).status).toBe(400);
+    expect(disk()).toEqual(FILES);
   });
 
   it("refuses two edits that declare the same document", async () => {

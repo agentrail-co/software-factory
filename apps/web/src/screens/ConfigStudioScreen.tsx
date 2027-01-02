@@ -288,8 +288,8 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
 
   const grouped = useMemo(() => groupConfigTree(tree?.entries ?? []), [tree]);
   const routerForm = useMemo(() => readRouterForm(content), [content]);
-  const file = { path: activePath, content };
   const path = normalizeConfigPath(activePath);
+  const file = { path, content };
   const moved = path !== openedPath;
   const replaces = moved && tree?.entries.some((entry) => entry.path === path);
   /** A router renamed in the form, which doesn't show the path. */
@@ -450,7 +450,7 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
     setSaveResult(res.value);
     if (saveMode === "atomic") {
       setDirty(false);
-      await loadTree(activePath);
+      await loadTree(path);
     }
   }
 

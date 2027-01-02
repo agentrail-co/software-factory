@@ -37,9 +37,10 @@ The editor has three tabs:
 1. YAML or JSON syntax.
 2. Each document against its `factory/v1beta1` schema (by `kind`), agent Markdown front matter against the `Agent` schema, and a document with `kind: TeamPolicy` against the team-policy schema.
 3. Every `ModelRouter`'s CEL expressions, compiled against a sample work item (`router-cel`).
-4. Cross-file references: an agent that names a router that does not exist (`unknown-router`), or sets both `model` and `router` (`model-and-router`).
-5. The file each document goes to (`wrong-file`). A document's kind, name and, for a workflow, version decide its file: the one that already declares them, or a new one such as `gates/lint.yaml`. Saving a copy under a new path without changing `metadata.name` would overwrite the original, so it's an error. So is any other path that isn't the document's own; the message names the right one.
-6. Optionally, each router against the team policy's model allow-list (`policyImpacts`; the web app always asks for this check, and the server runs it when it has a team policy).
+4. A new path that opens an existing file (`same-file`). On a disk that ignores case, `agents/reviewer.md` is the same file as `agents/Reviewer.md`.
+5. Cross-file references: an agent that names a router that does not exist (`unknown-router`), or sets both `model` and `router` (`model-and-router`).
+6. The file each document goes to (`wrong-file`). A document's kind, name and, for a workflow, version decide its file: the one that already declares them, or a new one such as `gates/lint.yaml`. Saving a copy under a new path without changing `metadata.name` would overwrite the original, so it's an error. So is any other path that isn't the document's own; the message names the right one. This is only about saving directly: a pull request takes the paths as they are, so where the server can propose one, it's a warning.
+7. Optionally, each router against the team policy's model allow-list (`policyImpacts`; the web app always asks for this check, and the server runs it when it has a team policy).
 
 The response lists diagnostics (`severity`, `path`, JSON `pointer`, `code`, `message`) and, for every file, the action (`create`, `update`, `unchanged`) with a line diff.
 

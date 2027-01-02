@@ -177,9 +177,14 @@ spec:
     }
   });
 
-  it("reads a typed path like the server does", () => {
-    for (const typed of ["agents/reviewer.md", "agents\\reviewer.md", "/agents/reviewer.md "])
-      expect(normalizeConfigPath(typed)).toBe("agents/reviewer.md");
+  it("spells a typed path like the server requires", () => {
+    const typed = [
+      "agents/reviewer.md",
+      "agents\\reviewer.md",
+      "/agents/reviewer.md ",
+      " /agents/reviewer.md",
+    ];
+    for (const path of typed) expect(normalizeConfigPath(path)).toBe("agents/reviewer.md");
   });
 
   it("names the file that applying a router writes", () => {

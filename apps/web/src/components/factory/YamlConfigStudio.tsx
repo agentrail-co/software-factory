@@ -234,6 +234,8 @@ export function saveBlock(
   const { result } = s.checked;
   if (!result.ok || result.diagnostics.some((d) => d.severity === "error"))
     return "The files don't validate.";
+  if (mode === "atomic" && result.diagnostics.some((d) => d.code === "wrong-file"))
+    return "A file's path doesn't match what it declares. Fix that, or propose a pull request.";
   if (result.policyImpacts?.some((i) => i.status === "refused"))
     return "Team policy refuses this change.";
   return null;
