@@ -255,6 +255,28 @@ function checkProtectedPathsFiles(
   }
 }
 
+/**
+ * A `github.pull_request` source feeds verify-only, and verify reads it from `factory.yaml` only
+ * (`matchPullRequest` in @agentrail/verify, `configuredRepos` in up-verify.ts). In a workflow's
+ * own `spec.intake.sources` it would admit no pull request, so it is refused here. Only this
+ * file's own sources are checked: one a base template declares is reported on that file.
+ */
+function checkWorkflowPullRequestSources(entry: DocEntry, kind: Kind, r: Reporter): void {
+  if (kind !== "WorkflowTemplate" || !isRec(entry.data) || !isRec(entry.data.spec)) return;
+  const intake = entry.data.spec.intake;
+  if (!isRec(intake) || !Array.isArray(intake.sources)) return;
+  for (const [i, source] of intake.sources.entries()) {
+    if (!isRec(source) || source.type !== "github.pull_request") continue;
+    r.add(
+      entry,
+      "error",
+      "workflow-pull-request-source",
+      "github.pull_request is a verify-only source, read only from factory.yaml; in a workflow it admits no pull request (to run this workflow on pull requests, use github.pull_request_opened or github.pull_request_synchronized)",
+      ["spec", "intake", "sources", i, "type"],
+    );
+  }
+}
+
 export function checkReferences(
   ws: Workspace,
   entry: DocEntry,
@@ -263,6 +285,7 @@ export function checkReferences(
   r: Reporter,
 ): void {
   checkProtectedPathsFiles(ws, entry, kind, effective, r);
+  checkWorkflowPullRequestSources(entry, kind, r);
   const names = new Map<Target, Set<string>>();
   const repoNames = (k: Kind) => new Set(entriesOf(ws, k).flatMap((e) => (e.name ? [e.name] : [])));
   names.set("profile", repoNames("TaskProfile"));

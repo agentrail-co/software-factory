@@ -115,6 +115,8 @@ const BY_CODE: Record<string, string> = {
     "Fix the glob on the named line of the paths file: one glob per line, relative to the repository root, with no spaces.",
   "empty-paths-file":
     "Add at least one glob to the paths file (one per line), or set inline `paths:` on the gate.",
+  "workflow-pull-request-source":
+    "Move the source to `spec.intake.sources` in factory.yaml, with `workflow:` naming this workflow.",
   "cel-error":
     'Fix the expression. Only the variables in scope at this position can be read, and CEL doesn\'t mix int and double (see the note in the message, and "CEL scopes" in packages/cli/README.md).',
   "cel-not-type-checked": "Nothing to change: the CEL checker in use is a stub.",
