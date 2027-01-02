@@ -5,7 +5,7 @@
  * `@agentrail/evals` (with optional external evaluators such as AgentRail Evaluations), and lets
  * operators append real runs as pinned benchmark cases directly from Run Detail.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import type { PriceTable } from "@agentrail/budgets";
 import {
@@ -27,7 +27,7 @@ import {
 } from "@agentrail/evals";
 import type { TeamPolicyView } from "@agentrail/workflow";
 import type { Context, Hono } from "hono";
-import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { isMap, isSeq, parseDocument, parse as parseYaml } from "yaml";
 import type { error as errorFn, jsonBody as jsonBodyFn } from "./app.ts";
 import { prepareBenchmarkExecutor } from "./benchmark-executor.ts";
 import { isRecord } from "./requests.ts";
@@ -80,6 +80,24 @@ function mayMutateBenchmarks(c: Context<ServerEnv>, replica: boolean): Response 
   return undefined;
 }
 
+/**
+ * The suite file's text with `suite`'s last case added to it. Only the parsed document changes, so
+ * comments, blank lines and key order survive: people keep notes and disabled variants there.
+ * Undefined when the result isn't a valid suite (a full one, say): written, it would stop loading.
+ */
+function withAddedCase(text: string, suite: BenchmarkSuite): string | undefined {
+  const all = suite.spec.cases ?? [];
+  const doc = parseDocument(text);
+  const spec = doc.get("spec");
+  const cases = isMap(spec) ? spec.get("cases") : undefined;
+  if (isSeq(cases)) cases.add(doc.createNode(all.at(-1)));
+  else if (isMap(spec)) spec.set("cases", doc.createNode(all));
+  // An alias or a merge key supplies the spec, so there is none here to add to: write it out.
+  else doc.set("spec", doc.createNode(suite.spec));
+  const next = doc.toString({ lineWidth: 0 });
+  return validate("BenchmarkSuite", parseYaml(next)).ok ? next : undefined;
+}
+
 export function benchmarkRoutes(
   app: Hono<ServerEnv>,
   opts: BenchmarkRoutesOptions | undefined,
@@ -99,8 +117,10 @@ export function benchmarkRoutes(
     (opts.suites ?? []).map((s) => [s.metadata.name, s]),
   );
 
-  function loadSuites(): Map<string, { suite: BenchmarkSuite; filePath?: string }> {
-    const out = new Map<string, { suite: BenchmarkSuite; filePath?: string }>();
+  type SuiteEntry = { suite: BenchmarkSuite; file?: { path: string; text: string } };
+
+  function loadSuites(): Map<string, SuiteEntry> {
+    const out = new Map<string, SuiteEntry>();
     for (const [name, suite] of memorySuites.entries()) out.set(name, { suite });
     if (benchDir && existsSync(benchDir) && statSync(benchDir).isDirectory()) {
       for (const file of readdirSync(benchDir).sort()) {
@@ -108,10 +128,13 @@ export function benchmarkRoutes(
         const abs = join(benchDir, file);
         if (!statSync(abs).isFile()) continue;
         try {
-          const parsed = parseYaml(readFileSync(abs, "utf8"));
-          const checked = validate("BenchmarkSuite", parsed);
+          const text = readFileSync(abs, "utf8");
+          const checked = validate("BenchmarkSuite", parseYaml(text));
           if (checked.ok) {
-            out.set(checked.value.metadata.name, { suite: checked.value, filePath: abs });
+            out.set(checked.value.metadata.name, {
+              suite: checked.value,
+              file: { path: abs, text },
+            });
           }
         } catch {
           // Ignore malformed files; Config Studio surfaces diagnostics.
@@ -220,14 +243,15 @@ export function benchmarkRoutes(
     if (authErr) return authErr;
     const name = c.req.param("suite");
     if (!SUITE_NAME.test(name)) return error(c, 400, "invalid benchmark suite name");
-    const entry = loadSuites().get(name);
-    if (!entry) return error(c, 404, `benchmark suite not found: ${name}`);
     const parsed = await jsonBody(c, 64 * 1024);
     if (!parsed.ok) return parsed.response;
     const b = parsed.value as Partial<AddBenchmarkCaseRequest>;
     if (!isRecord(b) || typeof b.title !== "string" || !isRecord(b.expectedGates)) {
       return error(c, 400, "title and expectedGates are required");
     }
+    // Nothing may wait between this read and the write: a case added meanwhile would be lost.
+    const entry = loadSuites().get(name);
+    if (!entry) return error(c, 404, `benchmark suite not found: ${name}`);
     const expectedGates: Record<string, "pass" | "fail"> = {};
     for (const [k, v] of Object.entries(b.expectedGates)) {
       if (v === "pass" || v === "fail") expectedGates[k] = v;
@@ -247,9 +271,11 @@ export function benchmarkRoutes(
     });
     if (!added.ok) return error(c, 409, added.error);
 
-    if (entry.filePath) {
-      mkdirSync(benchDir!, { recursive: true });
-      writeFileSync(entry.filePath, stringifyYaml(added.suite), "utf8");
+    if (entry.file) {
+      const next = withAddedCase(entry.file.text, added.suite);
+      if (next === undefined)
+        return error(c, 409, `the case would make benchmark suite ${name} invalid`);
+      writeFileSync(entry.file.path, next, "utf8");
     } else {
       memorySuites.set(name, added.suite);
     }

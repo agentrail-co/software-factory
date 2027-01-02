@@ -14,6 +14,7 @@ import {
   type ConfigValidateResponse,
 } from "@agentrail/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
 import { createApp, LOCAL_OWNER, memorySource } from "../src/index.ts";
 
 const temps: string[] = [];
@@ -304,6 +305,156 @@ spec:
     expect(report.totalCases).toBe(2);
     expect(report.frontiers.costVsQuality.length).toBeGreaterThan(0);
     expect(report.recommendations.bestQuality).not.toBeNull();
+  });
+
+  describe("adding a case to a suite file", () => {
+    async function addCase(suite: string) {
+      const dir = makeWorkspace();
+      const file = join(dir, ".factory", "benchmarks", "notes.yaml");
+      writeFileSync(file, suite);
+      const server = createApp({
+        source: memorySource(),
+        version: "0.2.0",
+        me: LOCAL_OWNER,
+        port: () => 43110,
+        benchmarks: { factoryDir: dir },
+      });
+      const res = await server.fetch(
+        new Request(`${ORIGIN}/api/v0/benchmarks/notes/cases`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            title: "Fix webhook retry dedupe",
+            sourceRunId: "r_555",
+            expectedGates: { unit_tests: "pass" },
+          }),
+        }),
+      );
+      const list = await server.fetch(
+        new Request(`${ORIGIN}${API_ROUTES.benchmarks}`, { headers }),
+      );
+      const { suites } = (await list.json()) as BenchmarkListResponse;
+      return { res, text: readFileSync(file, "utf8"), names: suites.map((s) => s.name) };
+    }
+    const head = `# yaml-language-server: $schema=../.schemas/benchmark-suite.schema.json
+# Owned by the platform team.
+apiVersion: factory/v1beta1
+kind: BenchmarkSuite
+metadata: { name: notes }
+spec:
+  workflow: dev.issue-to-pr
+  repetitions: 3 # 5 costs about $40 a run
+
+  variants:
+    - id: sonnet
+      model: anthropic/claude-sonnet-4-5
+    # - id: mini
+    #   model: openai/gpt-4.1-mini
+`;
+    const added = `    - id: fix-webhook-retry-dedupe
+      title: Fix webhook retry dedupe
+      source_run_id: r_555
+      split: test
+      expected_gates:
+        unit_tests: pass
+`;
+
+    it("keeps the file's comments, blank lines and style", async () => {
+      const suite = `${head}  cases:
+    # Regression for the November outage.
+    - id: token-expiry
+      title: Fix token expiry
+      expected_gates: { unit_tests: pass }
+`;
+      const { res, text } = await addCase(suite);
+      expect(res.status).toBe(201);
+      expect(text).toBe(suite + added);
+    });
+
+    it("starts the list in a suite without cases", async () => {
+      const { res, text } = await addCase(head);
+      expect(res.status).toBe(201);
+      expect(text).toBe(`${head}  cases:\n${added}`);
+    });
+
+    it.each([
+      ["an alias", "&spec", "spec: *spec\n"],
+      ["a merge key", "", ""],
+    ])("adds to a spec supplied by %s", async (_, anchor, spec) => {
+      const { res, text, names } = await addCase(`%YAML 1.1
+---
+# Owned by the platform team.
+apiVersion: factory/v1beta1
+kind: BenchmarkSuite
+metadata: { name: notes }
+<<:
+  spec: ${anchor}
+    workflow: dev.issue-to-pr
+    variants: [{ id: sonnet }]
+    cases:
+      - { id: first, title: First, expected_gates: { unit_tests: pass } }
+${spec}`);
+      expect(res.status).toBe(201);
+      const { cases } = (await res.json()) as BenchmarkDetailResponse;
+      expect(cases.map((c) => c.id)).toEqual(["first", "fix-webhook-retry-dedupe"]);
+      expect(names).toContain("notes");
+      expect(text).toContain("# Owned by the platform team.");
+    });
+
+    it.each(["a file", "memory"])("keeps both of two overlapping cases in %s", async (where) => {
+      const dir = makeWorkspace();
+      const file = join(dir, ".factory", "benchmarks", "notes.yaml");
+      if (where === "a file") writeFileSync(file, head);
+      const server = createApp({
+        source: memorySource(),
+        version: "0.2.0",
+        me: LOCAL_OWNER,
+        port: () => 43110,
+        benchmarks: where === "a file" ? { factoryDir: dir } : { suites: [parseYaml(head)] },
+      });
+      const add = (title: string, before?: () => Promise<unknown>) =>
+        server.fetch(
+          new Request(`${ORIGIN}/api/v0/benchmarks/notes/cases`, {
+            method: "POST",
+            headers,
+            // The body arrives once `before` is done, which starts when the server reads it.
+            body: new ReadableStream(
+              {
+                async pull(controller) {
+                  await before?.();
+                  const body = JSON.stringify({ title, expectedGates: { unit_tests: "pass" } });
+                  controller.enqueue(new TextEncoder().encode(body));
+                  controller.close();
+                },
+              },
+              { highWaterMark: 0 },
+            ),
+            duplex: "half",
+          } as RequestInit),
+        );
+      let second: Response | undefined;
+      const first = await add("Slow", async () => {
+        second = await add("Fast");
+      });
+      expect([first.status, second?.status]).toEqual([201, 201]);
+      const { cases } = (await first.json()) as BenchmarkDetailResponse;
+      expect(cases.map((c) => c.id)).toEqual(["fast", "slow"]);
+      if (where === "a file")
+        expect(parseYaml(readFileSync(file, "utf8")).spec.cases).toHaveLength(2);
+    });
+
+    it("refuses a case that would stop the suite from loading, and leaves the file alone", async () => {
+      const cases = Array.from(
+        { length: 200 },
+        (_, i) =>
+          `    - { id: case-${i}, title: Case ${i}, expected_gates: { unit_tests: pass } }\n`,
+      );
+      const suite = `${head}  cases:\n${cases.join("")}`;
+      const { res, text, names } = await addCase(suite);
+      expect(res.status).toBe(409);
+      expect(text).toBe(suite);
+      expect(names).toContain("notes");
+    });
   });
 
   it("returns 404 (not 405) when optional studio/benchmark/resource routes are omitted, and 200 when mounted empty", async () => {
