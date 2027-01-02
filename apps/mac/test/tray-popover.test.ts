@@ -236,12 +236,13 @@ describe("popoverBounds", () => {
   });
 });
 
-it("distinguishes OS-isolated subscriptions from governed sessions using daemon trust", () => {
+it("distinguishes permission modes and OS-isolated subscriptions using daemon metadata", () => {
   const m = model({
     sessions: [
       session("a", "running", { mode: "sandbox", trustTier: "local_isolated_subscription" }),
       session("b", "running", { mode: "sandbox" }),
+      session("c", "running", { mode: "local_byos", permissionMode: "auto" }),
     ],
   });
-  expect(m.sessions.items.map((s) => s.modeLabel)).toEqual(["This folder only", "Sandbox"]);
+  expect(m.sessions.items.map((s) => s.modeLabel)).toEqual(["Local sandbox", "Sandbox", "Auto"]);
 });

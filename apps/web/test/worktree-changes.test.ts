@@ -6,7 +6,7 @@ import { ChangesPane } from "../src/workspace/ChangesPane.tsx";
 import { diffLinesOf } from "../src/workspace/diff-model.ts";
 import { demoHost } from "../src/workspace/host.ts";
 import {
-  canStage,
+  canCommit,
   commitLock,
   hunksOf,
   isNested,
@@ -17,14 +17,12 @@ import {
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
-const staged: WorktreeChange = { path: "sum.js", staged: "modified" };
+const edited: WorktreeChange = { path: "sum.js", unstaged: "modified" };
 const view = (over: Partial<WorktreeChangesView> = {}): WorktreeChangesView => ({
   path: "/w",
   branch: "fix/total",
   headSha: A,
-  tree: B,
-  files: [staged],
-  operation: null,
+  files: [edited],
   publish: { remote: "origin", pushedSha: null, ahead: 0, behind: 0 },
   ...over,
 });
@@ -33,23 +31,19 @@ const at = (pushedSha: string, ahead = 0, behind = 0) =>
 
 describe("a worktree's changes", () => {
   it("says what a commit still needs", () => {
-    expect(commitLock(view(), "Fix")).toBeUndefined();
-    expect(commitLock(view(), " ")).toContain("message");
-    expect(commitLock(view({ files: [{ path: "a", unstaged: "added" }] }), "Fix")).toContain(
-      "Choose the files",
-    );
+    const chosen = new Set(["sum.js"]);
+    expect(commitLock(view(), chosen, "Fix")).toBeUndefined();
+    expect(commitLock(view(), chosen, " ")).toContain("message");
+    expect(commitLock(view(), new Set(), "Fix")).toContain("Choose the files");
+    expect(commitLock(view({ branch: null }), chosen, "Fix")).toContain("branch");
     const conflict: WorktreeChange = { path: "a", conflicted: true };
-    expect(commitLock(view({ files: [staged, conflict], tree: null }), "Fix")).toContain(
-      "conflicts",
-    );
-    expect(commitLock(view({ operation: "rebase" }), "Fix")).toContain("Finish the rebase");
-    expect(commitLock(view({ branch: null }), "Fix")).toContain("branch");
-    expect(canStage(staged)).toBe(true);
-    expect(canStage(conflict)).toBe(false);
+    expect(commitLock(view({ files: [edited, conflict] }), chosen, "Fix")).toContain("conflicts");
+    expect(canCommit(edited)).toBe(true);
+    expect(canCommit(conflict)).toBe(false);
     for (const path of [":(glob)*", "a\nb"])
-      expect(canStage({ path, unstaged: "added" })).toBe(false);
+      expect(canCommit({ path, unstaged: "added" })).toBe(false);
     expect(isNested({ path: "vendor/other/" })).toBe(true);
-    expect(canStage({ path: "vendor/other/", unstaged: "added" })).toBe(false);
+    expect(canCommit({ path: "vendor/other/", unstaged: "added" })).toBe(false);
   });
 
   it("says what a push and a pull request still need", () => {

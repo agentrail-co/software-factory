@@ -10,6 +10,7 @@ import { request as httpRequest } from "node:http";
 import type {
   DaemonPtySessionView,
   DaemonSessionMode,
+  PermissionMode,
   PtyClientFrame,
   PtyServerFrame,
   WorktreeCommitRequest,
@@ -21,6 +22,7 @@ import type {
 } from "@agentrail/contracts";
 import {
   isClosedArray,
+  isPermissionMode,
   isPlainClosedRecord,
   isRepositoryRelativePath,
   parseWorktreeCommitRequest,
@@ -32,6 +34,24 @@ import { sseParser } from "./sse.ts";
 /** What a new terminal runs. The command behind each is the app's, not the page's. */
 export type LaunchProfile = "shell" | "claude-code" | "codex" | "opencode" | "gemini";
 
+/**
+ * What each permission mode is to each agent, as T3 Code maps them (MIT, see THIRD_PARTY.md):
+ * CodexAdapter.ts and ClaudeAdapter.ts at 7c850d1a. The agent's own sandbox and prompts enforce it.
+ */
+const PERMISSION_ARGS: Partial<Record<LaunchProfile, Record<PermissionMode, readonly string[]>>> = {
+  codex: {
+    supervised: ["--sandbox", "read-only", "--ask-for-approval", "untrusted"],
+    auto_accept_edits: ["--sandbox", "workspace-write", "--ask-for-approval", "on-request"],
+    auto: ["--approve-for-me"],
+    full_access: ["--dangerously-bypass-approvals-and-sandbox"],
+  },
+  "claude-code": {
+    supervised: ["--permission-mode", "manual"],
+    auto_accept_edits: ["--permission-mode", "acceptEdits"],
+    auto: ["--permission-mode", "auto"],
+    full_access: ["--permission-mode", "bypassPermissions"],
+  },
+};
 const PROFILE_COMMANDS: Record<LaunchProfile, readonly string[]> = {
   shell: [], // The user's login shell; see `profileCommand`.
   "claude-code": ["claude"],
@@ -46,6 +66,9 @@ export type DaemonCall =
   | {
       op: "sessions.create";
       profile: LaunchProfile;
+      /** Both only for an agent that has permission modes. */
+      permissionMode?: PermissionMode;
+      prompt?: string;
       repoRoot: string;
       worktreePath?: string;
       mode?: DaemonSessionMode;
@@ -122,6 +145,15 @@ export function daemonRequest(
     case "sessions.create": {
       const profile = c.profile as LaunchProfile;
       const mode = c.mode === undefined ? "sandbox" : c.mode;
+      const { permissionMode, prompt } = c;
+      const modes = Object.hasOwn(PERMISSION_ARGS, profile) ? PERMISSION_ARGS[profile] : undefined;
+      if (permissionMode !== undefined && !(modes && isPermissionMode(permissionMode))) return;
+      if (prompt !== undefined && !(modes && text(16_384)(prompt))) return;
+      const args = [
+        ...(isPermissionMode(permissionMode) ? (modes?.[permissionMode] ?? []) : []),
+        // After "--" a task that starts with a dash is still a task
+        ...(prompt === undefined ? [] : ["--", String(prompt)]),
+      ];
       return when(
         typeof profile === "string" &&
           Object.hasOwn(PROFILE_COMMANDS, profile) &&
@@ -136,9 +168,12 @@ export function daemonRequest(
           method: "POST",
           path: "/sessions",
           body: {
-            command: Object.hasOwn(PROFILE_COMMANDS, profile) ? profileCommand(profile, env) : [],
+            command: Object.hasOwn(PROFILE_COMMANDS, profile)
+              ? [...profileCommand(profile, env), ...args]
+              : [],
             mode,
             ...pick(c, "repoRoot", "worktreePath", "title", "hostId", "cols", "rows"),
+            ...pick(c, "permissionMode"),
             ...(profile === "shell" ? {} : { harness: profile }),
           },
         },
@@ -196,9 +231,10 @@ export function daemonRequest(
     case "worktrees.push": {
       const body = c.request;
       if (
-        !isPlainClosedRecord(body, ["path"], ["remote", "setUpstream"]) ||
+        !isPlainClosedRecord(body, ["path"], ["remote", "setUpstream", "branch"]) ||
         !isPath(body.path) ||
         ("remote" in body && !name(body.remote)) ||
+        ("branch" in body && !parseWorktreeCreateRequest({ repoRoot: "/", branch: body.branch })) ||
         ("setUpstream" in body && typeof body.setUpstream !== "boolean")
       )
         return;

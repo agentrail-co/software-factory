@@ -1,18 +1,8 @@
 /** Polls the workspace daemon while the page is visible. Its streams carry only single sessions. */
-import type {
-  DaemonPtySessionView,
-  DaemonSessionMode,
-  WorktreeGitStatusView,
-} from "@agentrail/contracts";
+import type { DaemonPtySessionView, WorktreeGitStatusView } from "@agentrail/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RepoView } from "./desktop.ts";
-import {
-  listSessions,
-  listWorktrees,
-  startModes,
-  type WorkspaceHost,
-  worktreeStatus,
-} from "./host.ts";
+import { listSessions, listWorktrees, type WorkspaceHost, worktreeStatus } from "./host.ts";
 import type { Worktree } from "./model.ts";
 
 const SESSIONS_MS = 2000;
@@ -51,7 +41,6 @@ function usePoll(work: () => Promise<void>, ms: number): () => void {
 export function useWorkspace(host: WorkspaceHost | undefined) {
   const [sessions, setSessions] = useState<DaemonPtySessionView[]>();
   const [problem, setProblem] = useState<string>();
-  const [modes, setModes] = useState<readonly DaemonSessionMode[]>();
   const [repos, setRepos] = useState<RepoView[]>([]);
   const [worktrees, setWorktrees] = useState<ReadonlyMap<string, readonly Worktree[]>>(new Map());
   const [statuses, setStatuses] = useState<ReadonlyMap<string, WorktreeGitStatusView>>(new Map());
@@ -65,8 +54,6 @@ export function useWorkspace(host: WorkspaceHost | undefined) {
 
   const reloadWorktrees = usePoll(async () => {
     if (!host) return;
-    const offered = await startModes(host);
-    setModes(offered.ok ? offered.value : undefined);
     const raw = await host.repos.list();
     const known = Array.isArray(raw) ? raw : [];
     setRepos(known);
@@ -88,5 +75,5 @@ export function useWorkspace(host: WorkspaceHost | undefined) {
     setStatuses(found);
   }, WORKTREES_MS);
 
-  return { sessions, problem, modes, repos, worktrees, statuses, reloadSessions, reloadWorktrees };
+  return { sessions, problem, repos, worktrees, statuses, reloadSessions, reloadWorktrees };
 }

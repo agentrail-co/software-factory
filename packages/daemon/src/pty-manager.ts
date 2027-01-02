@@ -12,7 +12,9 @@ import {
   type DaemonSessionStatus,
   isDaemonTrustTier,
   isId,
+  isPermissionMode,
   isPlainClosedRecord,
+  type PermissionMode,
   type PtyClientFrame,
   type PtyServerFrame,
   parsePtyClientFrame,
@@ -42,6 +44,8 @@ export type PtyCreateInput = {
   title?: string;
   branch?: string;
   harness?: string;
+  /** Recorded for people to see. The command already says it to the agent. */
+  permissionMode?: PermissionMode;
   cols?: number;
   rows?: number;
   runId?: string;
@@ -84,8 +88,6 @@ export interface PtyConnection {
 }
 
 export interface PtyManager {
-  /** The modes this manager has a way to start. */
-  readonly modes: readonly DaemonSessionMode[];
   create(input: PtyCreateInput): DaemonResult<DaemonPtySessionView>;
   list(): DaemonPtySessionView[];
   get(id: string): DaemonPtySessionView | undefined;
@@ -175,6 +177,7 @@ function restoreView(value: unknown): DaemonPtySessionView | undefined {
     if (typeof text === "string") view[key] = text;
   }
   if (isDaemonTrustTier(raw.trustTier)) view.trustTier = raw.trustTier;
+  if (isPermissionMode(raw.permissionMode)) view.permissionMode = raw.permissionMode;
   if (typeof raw.exitCode === "number") view.exitCode = raw.exitCode;
   return view;
 }
@@ -489,15 +492,13 @@ export function createPtyManager(options: PtyManagerOptions): PtyManager {
   }
 
   const manager: PtyManager = {
-    modes: (Object.keys(spawners) as DaemonSessionMode[]).filter((mode) => spawners[mode]),
-
     create(input) {
       if (closed) return fail("the daemon is shutting down");
       const spawner = spawners[input.mode];
       if (!spawner)
         return fail(
           input.mode === "sandbox"
-            ? "limiting an agent to one folder isn't available in this version yet"
+            ? "the local sandbox isn't available in this version yet"
             : `this daemon can't start ${input.mode} sessions`,
         );
       if (
@@ -515,7 +516,7 @@ export function createPtyManager(options: PtyManagerOptions): PtyManager {
           !isPlainClosedRecord(
             input,
             ["mode", "command", "repoRoot", "worktreePath"],
-            ["title", "branch", "harness", "cols", "rows", "origin"],
+            ["title", "branch", "harness", "permissionMode", "cols", "rows", "origin"],
           ) ||
           !Object.hasOwn(input, "origin") ||
           input.origin !== "owner"
@@ -574,6 +575,7 @@ export function createPtyManager(options: PtyManagerOptions): PtyManager {
         const text = input[key];
         if (text !== undefined) view[key] = text;
       }
+      if (input.permissionMode) view.permissionMode = input.permissionMode;
       const session = newSession(view);
       session.ring = newRing();
       session.watchdog = stallWatchdog(view, () => session.ring?.tail(8) ?? "", stallAfterMs);

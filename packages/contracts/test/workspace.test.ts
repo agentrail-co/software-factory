@@ -66,7 +66,6 @@ it("distinguishes the requested execution tier from daemon modes and isolation m
 
 it("accepts legacy and signed-off commits without accepting hook consent from the client", () => {
   const old: WorktreeCommitRequest = { path: "/repo", message: "Record changes" };
-  const expected = { branch: "topic", headSha: "a".repeat(40), tree: "c".repeat(40) };
   for (const request of [
     old,
     { ...old, all: true },
@@ -82,18 +81,15 @@ it("accepts legacy and signed-off commits without accepting hook consent from th
     { signoff: "true" },
     { signoff: undefined },
     { allowHooks: true },
-    { expect: {} },
-    { expect: { ...expected, tree: "HEAD" } },
-    { expect: { ...expected, branch: "--force" } },
-    { expect: { ...expected, more: 1 } },
-    // "Everything" and "only this" can't both be meant
-    { all: true, expect: expected },
+    { files: [] },
+    { files: ["../a"] },
+    { branch: "--force" },
+    // "Everything" and "only these" can't both be meant
+    { all: true, files: ["a"] },
   ])
     expect(parseWorktreeCommitRequest({ ...old, ...fields })).toBeUndefined();
-  for (const headSha of [null, "b".repeat(40)])
-    expect(
-      parseWorktreeCommitRequest({ ...old, expect: { ...expected, headSha } })?.expect,
-    ).toEqual({ ...expected, headSha });
+  const some = { ...old, files: ["a b", "dir/c"], branch: "topic" };
+  expect(parseWorktreeCommitRequest(some)).toEqual(some);
 });
 
 const reviewed = {

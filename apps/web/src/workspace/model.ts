@@ -13,6 +13,7 @@ import type {
 } from "@agentrail/contracts";
 import { isFinal } from "../model/states.ts";
 import type { RunSummary } from "../model/types.ts";
+import { PERMISSIONS } from "./task.ts";
 
 // ---- split panes ------------------------------------------------------------------------
 
@@ -410,7 +411,7 @@ export const TRUST_TEXT: Record<DaemonTrustTier, Named> = {
     detail: "Runs in an isolated sandbox with the limits of its run.",
   },
   local_isolated_subscription: {
-    label: "This folder only",
+    label: "Local sandbox",
     detail:
       "Can read and change files in its folder, but not your other files, and can't commit. It can see its own CLI login and use the internet, so give it only work you trust. It is outside the factory's Rule of Two.",
   },
@@ -440,9 +441,19 @@ export const MODE_TEXT: Record<DaemonSessionMode, Named> = {
   ssh: { label: "SSH host", detail: "Runs on another computer, with your account there." },
 };
 
-/** The badge of a session: its recorded tier, and only without one how it was started. */
-export const sessionTrust = (session: Pick<DaemonPtySessionView, "mode" | "trustTier">): Named =>
-  (session.trustTier && TRUST_TEXT[session.trustTier]) ?? MODE_TEXT[session.mode];
+/**
+ * What a session may do: the permission its agent was started with, else what the host recorded.
+ * A terminal and an agent from before permissions ran with everything the person can do.
+ */
+export const sessionTrust = (
+  session: Pick<DaemonPtySessionView, "mode" | "trustTier" | "permissionMode">,
+): Named => {
+  if (session.permissionMode) {
+    const { label, note } = PERMISSIONS[session.permissionMode];
+    return { label, detail: `${note} Runs on this computer as you, with your own login.` };
+  }
+  return (session.trustTier && TRUST_TEXT[session.trustTier]) ?? MODE_TEXT[session.mode];
+};
 
 export const STATUS_TEXT: Record<DaemonSessionStatus, string> = {
   starting: "Starting",
@@ -500,8 +511,6 @@ export type RepoGroup = {
   /** The checkout on this computer; absent for a repository only the factory's runs are in. */
   root?: string;
   directLocal: boolean;
-  /** The access a new session starts with here; see `launchMode`. */
-  launch: "sandbox" | "local_byos";
   worktrees: WorktreeRow[];
   /** Active runs that have no worktree here. */
   runs: RunSummary[];
@@ -554,19 +563,6 @@ function worktreeRow(
 }
 
 /**
- * The access a session starts with unless the person picks another. Limited wherever the host is known to offer it or the
- * owner hasn't allowed anything else; without isolation only where they did. The host may still
- * refuse a limited start, and that refusal is never answered with a full access one (ADR-0033).
- */
-export function launchMode(
-  repo: { directLocal: boolean },
-  sessions: readonly Pick<DaemonPtySessionView, "mode" | "trustTier">[],
-): "sandbox" | "local_byos" {
-  const isolates = sessions.some((s) => s.trustTier === "local_isolated_subscription");
-  return isolates || !repo.directLocal ? "sandbox" : "local_byos";
-}
-
-/**
  * Repositories with their worktrees and active runs. A run belongs to a checkout only when one
  * of its worktrees names it: two repositories can share a folder name.
  */
@@ -589,7 +585,6 @@ export function repoGroups(input: {
       name: baseName(root),
       root,
       directLocal,
-      launch: launchMode({ directLocal }, input.sessions),
       worktrees,
       runs: [],
     };
@@ -605,7 +600,6 @@ export function repoGroups(input: {
         key: repo,
         name: repo,
         directLocal: false,
-        launch: "sandbox",
         worktrees: [],
         runs: [],
       };

@@ -13,15 +13,18 @@ export const isNested = (file: WorktreeChange): boolean => file.path.endsWith("/
 /** Names the daemon takes in a request. It refuses a whole request for one it doesn't. */
 const isPlainName = (path: string) =>
   isRepositoryRelativePath(path) && !path.startsWith(":") && !/[\r\n]/.test(path);
-/** Ticking a conflicted file would tell Git it is resolved, whatever it still says. */
-export const canStage = (file: WorktreeChange): boolean =>
+/** Committing a conflicted file would tell Git it is resolved, whatever it still says. */
+export const canCommit = (file: WorktreeChange): boolean =>
   !file.conflicted && !isNested(file) && isPlainName(file.path);
 
-export function commitLock(view: WorktreeChangesView, message: string): string | undefined {
-  if (view.operation) return `Finish the ${view.operation} in a terminal first.`;
+export function commitLock(
+  view: WorktreeChangesView,
+  chosen: ReadonlySet<string>,
+  message: string,
+): string | undefined {
   if (!view.branch) return "This folder isn't on a branch.";
   if (view.files.some((f) => f.conflicted)) return "Resolve the conflicts in a terminal first.";
-  if (!view.tree || !view.files.some((f) => f.staged)) return "Choose the files to commit.";
+  if (chosen.size === 0) return "Choose the files to commit.";
   if (!message.trim()) return "Write a commit message.";
   return undefined;
 }

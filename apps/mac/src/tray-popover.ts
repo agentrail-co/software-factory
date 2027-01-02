@@ -8,6 +8,7 @@ import type {
   DaemonSessionMode,
   DaemonTrustTier,
   InboxItem,
+  PermissionMode,
   WorkItemCreateRequest,
 } from "@agentrail/contracts";
 import type { Mode } from "./config.ts";
@@ -67,9 +68,16 @@ export const MODE_LABEL: Record<DaemonSessionMode, string> = {
   ssh: "Remote SSH",
 };
 
+const PERMISSION_LABEL: Record<PermissionMode, string> = {
+  supervised: "Supervised",
+  auto_accept_edits: "Auto-accept edits",
+  auto: "Auto",
+  full_access: "Full access",
+};
+
 const TRUST_LABEL: Record<DaemonTrustTier, string> = {
   governed: "Governed Sandbox",
-  local_isolated_subscription: "This folder only",
+  local_isolated_subscription: "Local sandbox",
   direct_local: "Full access",
   cloud_microvm: "Cloud microVM",
 };
@@ -94,7 +102,11 @@ export function popoverSession(session: DaemonPtySessionView): PopoverSession {
     title: session.title,
     detail: [lastPart(session.repoRoot), session.branch].filter(Boolean).join(" · "),
     mode: session.mode,
-    modeLabel: session.trustTier ? TRUST_LABEL[session.trustTier] : MODE_LABEL[session.mode],
+    modeLabel: session.permissionMode
+      ? PERMISSION_LABEL[session.permissionMode]
+      : session.trustTier
+        ? TRUST_LABEL[session.trustTier]
+        : MODE_LABEL[session.mode],
     status: status.label,
     tone: status.tone,
     unread: session.unreadCount,

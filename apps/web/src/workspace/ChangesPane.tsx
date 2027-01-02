@@ -18,7 +18,7 @@ import { askGit, type GitAnswer, type GitCall } from "./desktop.ts";
 import { type DiffLine, diffLinesOf } from "./diff-model.ts";
 import type { WorkspaceHost } from "./host.ts";
 import {
-  canStage,
+  canCommit,
   commitLock,
   hunksOf,
   isNested,
@@ -34,8 +34,6 @@ const MARK: Record<WorktreeChangeKind | "conflicted", { text: string; label: str
   type_changed: { text: "T", label: "Became another kind of file" },
   conflicted: { text: "!", label: "In conflict" },
 };
-/** The daemon takes a limited request, and a folder can have very many new files. */
-const BATCH = 1000;
 /** Lines drawn at first. The rest is a click away, so one huge file doesn't freeze the window. */
 const FIRST_LINES = 2000;
 
@@ -61,8 +59,10 @@ export function ChangesPane({
   const [pr, setPr] = useState<WorktreePrView["pr"]>();
   const [problem, setProblem] = useState("");
   const [done, setDone] = useState("");
-  const [busy, setBusy] = useState<"commit" | "push" | "pr" | "stage">();
+  const [busy, setBusy] = useState<"commit" | "push" | "pr">();
   const [open, setOpen] = useState<string>();
+  /** Everything is in until someone takes it out, and stays out when the list is read again. */
+  const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
   const [message, setMessage] = useState("");
   const [signoff, setSignoff] = useState(false);
   const [title, setTitle] = useState<string>();
@@ -130,23 +130,6 @@ export function ChangesPane({
     return answer.ok;
   }
 
-  const stage = async (files: readonly WorktreeChange[], on: boolean) => {
-    const names = files
-      .filter((f) => canStage(f) && (on ? f.unstaged : f.staged))
-      .map((f) => f.path);
-    for (let i = 0; i < names.length; i += BATCH) {
-      const worked = await act(
-        "stage",
-        {
-          op: on ? "worktrees.stage" : "worktrees.unstage",
-          request: { path, files: names.slice(i, i + BATCH) },
-        },
-        () => {},
-      );
-      if (!worked) return;
-    }
-  };
-
   if (!view)
     return problem ? (
       <p className="ws-problem" role="alert">
@@ -157,18 +140,17 @@ export function ChangesPane({
     );
 
   const { files, publish } = view;
-  const noCommit = commitLock(view, message);
+  const choosable = files.filter(canCommit);
+  const chosen = new Set(choosable.map((f) => f.path).filter((name) => !left.has(name)));
+  const all = choosable.length > 0 && chosen.size === choosable.length;
+  const noCommit = commitLock(view, chosen, message);
   const noPush = pushLock(view);
   const noPr = prLock(view);
-  const choosable = files.filter(canStage);
-  const staged = files.filter((f) => f.staged).length;
-  const allStaged = choosable.length > 0 && choosable.every((f) => f.staged && !f.unstaged);
   const href = pr && safeHref(pr.url);
   const shownTitle = title ?? titleFor(view.branch ?? "", lastMessage.current);
 
   const commit = () => {
-    const { branch: on, headSha, tree } = view;
-    if (!on || !tree) return;
+    if (!view.branch) return;
     void act(
       "commit",
       {
@@ -177,13 +159,14 @@ export function ChangesPane({
           path,
           message: message.trim(),
           ...(signoff ? { signoff } : {}),
-          // What is on the screen. The daemon commits this or refuses.
-          expect: { branch: on, headSha, tree },
+          files: [...chosen],
+          branch: view.branch,
         },
       },
       ({ commit: sha }) => {
         lastMessage.current = message.trim();
         setMessage("");
+        setLeft(new Set());
         setDone(`Committed ${sha.slice(0, 7)}.`);
       },
     );
@@ -208,11 +191,11 @@ export function ChangesPane({
       ) : (
         <>
           <Checkbox
-            label={`${staged} of ${files.length} ${files.length === 1 ? "file" : "files"} to commit`}
-            checked={allStaged}
-            indeterminate={!allStaged && staged > 0}
+            label={`${chosen.size} of ${files.length} ${files.length === 1 ? "file" : "files"}`}
+            checked={all}
+            indeterminate={!all && chosen.size > 0}
             disabled={busy !== undefined || choosable.length === 0}
-            onChange={() => void stage(files, !allStaged)}
+            onChange={() => setLeft(new Set(all ? choosable.map((f) => f.path) : []))}
           />
           <ul className="ws-changes__files">
             {files.map((file) => (
@@ -222,7 +205,13 @@ export function ChangesPane({
                 open={open === file.path}
                 disabled={busy !== undefined}
                 onOpen={() => setOpen(open === file.path ? undefined : file.path)}
-                onStage={(on) => void stage([file], on)}
+                chosen={chosen.has(file.path)}
+                onChoose={(on) => {
+                  const next = new Set(left);
+                  if (on) next.delete(file.path);
+                  else next.add(file.path);
+                  setLeft(next);
+                }}
               >
                 <FileDiff host={host} path={path} file={file} read={reads} />
               </FileRow>
@@ -291,6 +280,7 @@ export function ChangesPane({
                   path,
                   ...(publish ? { remote: publish.remote } : {}),
                   ...(publish?.pushedSha ? {} : { setUpstream: true }),
+                  ...(view.branch ? { branch: view.branch } : {}),
                 },
               },
               (pushed) => setDone(`Pushed ${pushed.branch} to ${pushed.remote}.`),
@@ -366,30 +356,30 @@ export function ChangesPane({
 function FileRow({
   file,
   open,
+  chosen,
   disabled,
   onOpen,
-  onStage,
+  onChoose,
   children,
 }: {
   file: WorktreeChange;
   open: boolean;
+  chosen: boolean;
   disabled: boolean;
   onOpen: () => void;
-  onStage: (on: boolean) => void;
+  onChoose: (on: boolean) => void;
   children: ReactNode;
 }) {
   const kind = file.conflicted ? "conflicted" : (file.staged ?? file.unstaged ?? "modified");
   const { text, label } = MARK[kind];
-  const both = file.staged !== undefined && file.unstaged !== undefined;
   return (
     <li>
       <div className="ws-changes__file">
         <Checkbox
           aria-label={`Commit ${file.path}`}
-          checked={file.staged !== undefined && !both}
-          indeterminate={both}
-          disabled={disabled || !canStage(file)}
-          onChange={() => onStage(file.unstaged !== undefined)}
+          checked={chosen}
+          disabled={disabled || !canCommit(file)}
+          onChange={(e) => onChoose(e.target.checked)}
         />
         <button type="button" className="ws-item" aria-expanded={open} onClick={onOpen}>
           <span className="ws-changes__kind" data-kind={kind} title={label}>
@@ -401,48 +391,21 @@ function FileRow({
           </span>
         </button>
       </div>
-      {both && (
+      {!canCommit(file) && (
         <p className="ws-changes__note">
-          Changed again after you chose it.{" "}
-          <button
-            type="button"
-            className="ws-link"
-            disabled={disabled}
-            onClick={() => onStage(true)}
-          >
-            Include the later edits
-          </button>{" "}
-          or{" "}
-          <button
-            type="button"
-            className="ws-link"
-            disabled={disabled}
-            onClick={() => onStage(false)}
-          >
-            leave the file out
-          </button>
-          .
+          {file.conflicted
+            ? "In conflict. Resolve it in a terminal."
+            : isNested(file)
+              ? "A Git repository of its own. It can't be committed here."
+              : "This name can't be handled here. Use a terminal."}
         </p>
-      )}
-      {file.conflicted && (
-        <p className="ws-changes__note">In conflict. Resolve it in a terminal.</p>
-      )}
-      {isNested(file) ? (
-        <p className="ws-changes__note">A Git repository of its own. It can't be committed here.</p>
-      ) : (
-        !file.conflicted &&
-        !canStage(file) && (
-          <p className="ws-changes__note">This name can't be handled here. Use a terminal.</p>
-        )
       )}
       {open && !isNested(file) && children}
     </li>
   );
 }
 
-type Shown = { side: "staged" | "unstaged"; lines: DiffLine[]; cut: boolean };
-
-/** What is different in one file, read when someone opens it. */
+/** What committing one file would record, read when someone opens it. */
 function FileDiff({
   host,
   path,
@@ -454,58 +417,35 @@ function FileDiff({
   file: WorktreeChange;
   read: number;
 }) {
-  const [parts, setParts] = useState<Shown[]>();
+  const [diff, setDiff] = useState<{ lines: DiffLine[]; cut: boolean }>();
   const [problem, setProblem] = useState("");
   const [all, setAll] = useState(false);
-  const { staged, unstaged, conflicted } = file;
   // biome-ignore lint/correctness/useExhaustiveDependencies: read says the folder was read again
   useEffect(() => {
     let current = true;
-    const sides = [
-      ...(staged ? (["staged"] as const) : []),
-      ...(unstaged || conflicted ? (["unstaged"] as const) : []),
-    ];
-    void Promise.all(
-      sides.map((side) =>
-        askGit(host.daemon, {
-          op: "worktrees.diff",
-          path,
-          file: file.path,
-          ...(side === "staged" ? { staged: true } : {}),
-        }),
-      ),
-    ).then((answers) => {
+    void askGit(host.daemon, { op: "worktrees.diff", path, file: file.path }).then((answer) => {
       if (!current) return;
-      const failed = answers.find((a) => !a.ok);
-      setProblem(failed && !failed.ok ? failed.error : "");
-      setParts(
-        answers.flatMap((a, i) =>
-          a.ok
-            ? {
-                side: sides[i] as Shown["side"],
-                lines: diffLinesOf(hunksOf(a.value.unifiedDiff)),
-                cut: a.value.truncated,
-              }
-            : [],
-        ),
-      );
+      setProblem(answer.ok ? "" : answer.error);
+      if (answer.ok)
+        setDiff({
+          lines: diffLinesOf(hunksOf(answer.value.unifiedDiff)),
+          cut: answer.value.truncated,
+        });
     });
     return () => {
       current = false;
     };
-  }, [host, path, file.path, staged, unstaged, conflicted, read]);
+  }, [host, path, file.path, read]);
   if (problem)
     return (
       <p className="ws-problem" role="alert">
         {problem}
       </p>
     );
-  if (!parts) return <p className="ws-changes__note">Reading the file…</p>;
-  return parts.map(({ side, lines, cut }) => (
-    <div key={side}>
-      {parts.length > 1 && (
-        <p className="ws-changes__note">{side === "staged" ? "To commit" : "Changed since"}</p>
-      )}
+  if (!diff) return <p className="ws-changes__note">Reading the file…</p>;
+  const { lines, cut } = diff;
+  return (
+    <>
       {lines.length > 0 ? (
         <PlainDiff lines={all ? lines : lines.slice(0, FIRST_LINES)} />
       ) : (
@@ -521,8 +461,8 @@ function FileDiff({
           This file's diff is too large to show to the end.
         </p>
       )}
-    </div>
-  ));
+    </>
+  );
 }
 
 /** A button and, next to it, why it can't be used yet. */

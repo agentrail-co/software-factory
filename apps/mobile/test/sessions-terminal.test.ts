@@ -239,7 +239,7 @@ describe("unified session list", () => {
       const session = fromDesktopSession(view, host);
       expect(session).toMatchObject({ mode: display, trustTier });
       if (trustTier === "local_isolated_subscription")
-        expect(MODE_LABELS[session.mode]).toBe("This folder only");
+        expect(MODE_LABELS[session.mode]).toBe("Local sandbox");
     }
   });
 

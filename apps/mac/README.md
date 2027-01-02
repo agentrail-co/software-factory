@@ -35,7 +35,7 @@ bun run --cwd apps/mac dev --hosted-url http://127.0.0.1:8787
 
 For an installed app, put the same arguments in the `connectionArgs` array in `settings.json` and restart. Use absolute paths.
 
-**Create a worktree** makes a folder with its own branch. What an agent can access there is a separate choice next to **Start**. New repositories start with `directLocal: false`, which means **This folder only** (`sandbox`). The shipped daemon can't start that yet and says so. Choosing **Full access** asks once per repository, and agents then run as your account. The menu bar uses the daemon's reported trust tier. See [dogfooding](../../docs/dogfooding.md) for how subscription and API-key runs differ.
+Describe a task and send it: the workspace creates a branch and worktree (or uses the current checkout) and starts Claude Code or Codex with the chosen permission mode (**Supervised**, **Auto-accept edits**, **Auto**, or **Full access**; defaults to **Auto**). The first task in a repository asks once to allow local agents there. The menu bar shows each session's permission mode or reported trust tier. See [dogfooding](../../docs/dogfooding.md) for how subscription and API-key runs differ.
 
 ### Existing Solo history
 

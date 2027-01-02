@@ -1044,21 +1044,21 @@ async function allowDirectLocal(root: unknown): Promise<BridgeResult> {
   if (repo.directLocal) return { ok: true, value: undefined };
   const { response } = await dialog.showMessageBox({
     type: "warning",
-    message: `Give agents full access when they start in ${repo.root}?`,
+    message: `Let agents work in ${repo.root}?`,
     detail:
-      "With full access, agents and commands run on this computer as you. They can read every file and login your account can, and use the network. Working in a separate worktree doesn't limit that.",
-    buttons: ["Cancel", "Allow full access"],
+      "Claude Code, Codex and terminals you start here run on this computer as you, with your own logins. Each task has a permission: Supervised, Auto-accept edits, Auto or Full access. With Full access, and in a terminal, nothing asks first: they can read and change every file and use every login your account can.",
+    buttons: ["Cancel", "Allow"],
     defaultId: 0,
     cancelId: 0,
   });
-  if (response !== 1) return { ok: false, error: "Full access was not allowed" };
+  if (response !== 1) return { ok: false, error: "Agents were not allowed in this repository" };
   if (
     !writeJson(
       "repos.json",
       repos().map((r) => (r.root === repo.root ? { ...r, directLocal: true } : r)),
     )
   )
-    return { ok: false, error: "Could not save the full access choice" };
+    return { ok: false, error: "Could not save that choice" };
   return { ok: true, value: undefined };
 }
 

@@ -123,7 +123,7 @@ export interface WorktreeManager {
   findPr(path: string): Promise<DaemonResult<WorktreePrView>>;
   stageFiles(path: string, files: readonly string[]): Promise<DaemonResult<null>>;
   unstageFiles(path: string, files: readonly string[]): Promise<DaemonResult<null>>;
-  /** Commits what is staged, everything with `all`, or only what was reviewed with `expect`. */
+  /** Commits what is staged, everything with `all`, or only the given `files`. */
   commitWorktree(
     path: string,
     input: Omit<WorktreeCommitRequest, "path"> & Pick<HookConsent, "allowHooks">,
@@ -151,7 +151,7 @@ function gitEnv(): NodeJS.ProcessEnv {
 function git(
   cwd: string,
   args: readonly string[],
-  options: { allowHooks?: boolean; timeoutMs?: number; stdin?: string; indexFile?: string } = {},
+  options: { allowHooks?: boolean; timeoutMs?: number; stdin?: string } = {},
 ): Promise<CommandOutcome> {
   // A repository can point core.hooksPath at files in its own tree.
   const hooks = options.allowHooks ? [] : ["-c", "core.hooksPath=/dev/null"];
@@ -159,7 +159,7 @@ function git(
     ["git", "-c", "core.fsmonitor=false", "-c", "submodule.recurse=false", ...hooks, ...args],
     {
       cwd,
-      env: options.indexFile ? { ...gitEnv(), GIT_INDEX_FILE: options.indexFile } : gitEnv(),
+      env: gitEnv(),
       timeoutMs: options.timeoutMs ?? GIT_TIMEOUT_MS,
       ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
     },
@@ -407,8 +407,9 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
       `branch.${branch}.remote`,
     ]) {
       const name = (await git(path, ["config", "--get", key])).stdout.trim();
-      // "." is this repository: a branch made from a local one
-      if (name && name !== ".") return remotes.includes(name) ? name : undefined;
+      // A branch made from a local one tracks ".", this repository, which says nothing about pushing
+      if (name === "." && key.endsWith(".remote")) continue;
+      if (name) return remotes.includes(name) ? name : undefined;
     }
     return remotes.includes("origin") ? "origin" : remotes.length === 1 ? remotes[0] : undefined;
   }
@@ -636,7 +637,7 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
     },
 
     async diff(path, staged, file) {
-      if (file !== undefined) return changes.fileDiff(path, file, staged);
+      if (file !== undefined) return changes.fileDiff(path, file);
       const head = await git(path, ["rev-parse", "--verify", "--quiet", "HEAD"]);
       const headSha = head.ok ? head.stdout.trim() : null;
       const result = await git(path, [
@@ -669,11 +670,13 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
       if (!read.ok) return read;
       const { branch, headSha } = read.value;
       const publish = branch && headSha ? await publishTarget(path, branch, headSha) : null;
-      return { ok: true, value: { ...read.value, publish } };
+      return { ok: true, value: { path, ...read.value, publish } };
     },
 
-    async push({ path, remote: asked, setUpstream = false }) {
+    async push({ path, remote: asked, setUpstream = false, branch }) {
       const topic = await topicBranch(path);
+      if (branch !== undefined && topic?.branch !== branch)
+        return fail(`could not push: ${branch} is no longer checked out here`);
       if (!topic)
         return fail("could not push: main, master and a detached HEAD aren't pushed from here");
       const remote = asked ?? (await pushRemote(path, topic.branch));
@@ -801,14 +804,36 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
       return none;
     },
 
-    stageFiles: async (path, files) => checkFiles(files) ?? changes.stage(path, files),
+    async stageFiles(path, files) {
+      const invalid = checkFiles(files);
+      if (invalid) return invalid;
+      const outcome = await git(path, ["--literal-pathspecs", "add", "--all", "--", ...files]);
+      return outcome.ok ? { ok: true, value: null } : problem("could not stage", outcome);
+    },
 
-    unstageFiles: async (path, files) => checkFiles(files) ?? changes.unstage(path, files),
+    async unstageFiles(path, files) {
+      const invalid = checkFiles(files);
+      if (invalid) return invalid;
+      const outcome = await git(path, ["--literal-pathspecs", "reset", "--quiet", "--", ...files]);
+      return outcome.ok ? { ok: true, value: null } : problem("could not unstage", outcome);
+    },
 
     async commitWorktree(path, input) {
-      const { message, all = false, signoff = false, allowHooks = false, expect } = input;
+      const { message, all = false, signoff = false, allowHooks = false, files, branch } = input;
       if (!isBoundedText(message, 65_536)) return fail("the commit message is empty or too long");
-      if (expect) return changes.commitReviewed(path, { path, message, signoff, expect });
+      if (files) {
+        const made = await changes.commitFiles(
+          path,
+          { message, signoff, files, ...(branch === undefined ? {} : { branch }) },
+          allowHooks,
+          (args, stdin) => git(path, ["commit", "--quiet", ...args], { allowHooks, stdin }),
+        );
+        if (!made.ok) return made;
+        const tip = await git(path, ["rev-parse", "HEAD"]);
+        return tip.ok
+          ? { ok: true, value: { commit: tip.stdout.trim() } }
+          : problem("could not read the new commit", tip);
+      }
       if (all) {
         const staged = await git(path, ["add", "--all"]);
         if (!staged.ok) return problem("could not stage", staged);

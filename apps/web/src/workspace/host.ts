@@ -4,7 +4,6 @@
  */
 import type {
   DaemonPtySessionView,
-  DaemonSessionMode,
   PtyClientFrame,
   PtyServerFrame,
   WorktreeCreateRequest,
@@ -44,11 +43,6 @@ const list =
 
 export const listSessions = (host: WorkspaceHost) =>
   ask(host, { op: "sessions.list" }, list<DaemonPtySessionView>("sessions"));
-/** The modes a session can start with here. A daemon from before this said nothing about it. */
-export const startModes = (host: WorkspaceHost) =>
-  ask(host, { op: "health" }, (v) =>
-    Array.isArray(v.modes) ? (v.modes as DaemonSessionMode[]) : undefined,
-  );
 export const listWorktrees = (host: WorkspaceHost, repoRoot: string) =>
   ask(host, { op: "worktrees.list", repoRoot }, list<Worktree>("worktrees"));
 export const worktreeStatus = (host: WorkspaceHost, path: string) =>
@@ -230,8 +224,6 @@ export function demoHost(now: () => number = Date.now): WorkspaceHost {
         );
         return { ok: true, value: { session } };
       }
-      case "health":
-        return { ok: true, value: { modes: ["sandbox", "local_byos"] } };
       case "sessions.remove":
         sessions.delete(call.sessionId);
         return { ok: true, value: {} };

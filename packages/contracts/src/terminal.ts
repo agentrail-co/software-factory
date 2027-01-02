@@ -1,10 +1,16 @@
-import { isGitSha, isRepositoryRelativePath } from "./api.ts";
+import { isRepositoryRelativePath } from "./api.ts";
 import type { GateRow, GitSha } from "./generated/index.ts";
 import { isBoundedText, isClosedArray, isId, isPlainClosedRecord, isRunId } from "./mobile.ts";
 
 export type DaemonSessionStatus = "starting" | "running" | "waiting_input" | "idle" | "exited";
 /** A sandbox may use local OS isolation, a container or a microVM. */
 export type DaemonSessionMode = "sandbox" | "local_byos" | "ssh";
+
+/** How much an agent does without asking. The names and meanings are T3 Code's. */
+export const PERMISSION_MODES = ["supervised", "auto_accept_edits", "auto", "full_access"] as const;
+export type PermissionMode = (typeof PERMISSION_MODES)[number];
+export const isPermissionMode = (value: unknown): value is PermissionMode =>
+  PERMISSION_MODES.some((mode) => mode === value);
 
 const trustTiers = [
   "governed",
@@ -25,6 +31,8 @@ export type DaemonPtySessionView = {
   worktreePath: string;
   branch?: string;
   harness?: string;
+  /** What its agent was started to do without asking. */
+  permissionMode?: PermissionMode;
   mode: DaemonSessionMode;
   /** Reported by the host. Older sessions omit it, so never infer it from mode. */
   trustTier?: DaemonTrustTier;
@@ -137,19 +145,15 @@ export type WorktreeChange = {
   /** Left by a merge. Neither side counts until someone resolves it. */
   conflicted?: true;
 };
-/** What a person reviews before committing, all from one moment. */
+/** What is uncommitted in a checkout, and where its branch is pushed. */
 export type WorktreeChangesView = {
   path: string;
   /** Null when HEAD is on no branch. */
   branch: string | null;
   /** Null before the first commit. */
   headSha: GitSha | null;
-  /** Git's name for the staged content, which is what a commit contains. Null with conflicts. */
-  tree: string | null;
   files: WorktreeChange[];
-  /** A merge, rebase or the like that has to be finished first. */
-  operation: string | null;
-  /** Where the branch is pushed. Null when it can't be, such as for main. */
+  /** Null when the branch can't be pushed, such as main. */
   publish: {
     remote: string;
     /** The branch on that remote when it was last seen. Null: never pushed there. */
@@ -163,10 +167,18 @@ export type WorktreeCommitRequest = {
   message: string;
   all?: boolean;
   signoff?: boolean;
-  /** From the `WorktreeChangesView` that was reviewed. Anything else is refused, not committed. */
-  expect?: { branch: string; headSha: GitSha | null; tree: string };
+  /** Commits these files as they are in the folder, and nothing else, whatever is staged. */
+  files?: string[];
+  /** Refused when another branch is checked out by now. */
+  branch?: string;
 };
-export type WorktreePushRequest = { path: string; remote?: string; setUpstream?: boolean };
+export type WorktreePushRequest = {
+  path: string;
+  remote?: string;
+  setUpstream?: boolean;
+  /** Refused when another branch is checked out by now. */
+  branch?: string;
+};
 export type WorktreePushResult = { path: string; remote: string; branch: string; headSha: GitSha };
 export type WorktreeDraftPrRequest = {
   path: string;
@@ -186,7 +198,8 @@ export type WorktreeGateRunResult = { path: string; headSha: GitSha; gates: Gate
 
 /** Hook consent is always a host decision. */
 export function parseWorktreeCommitRequest(value: unknown): WorktreeCommitRequest | undefined {
-  if (!isPlainClosedRecord(value, ["path", "message"], ["all", "signoff", "expect"])) return;
+  if (!isPlainClosedRecord(value, ["path", "message"], ["all", "signoff", "files", "branch"]))
+    return;
   const { path, message } = value;
   if (
     !isBoundedText(path, 4096) ||
@@ -201,12 +214,15 @@ export function parseWorktreeCommitRequest(value: unknown): WorktreeCommitReques
     if (typeof value[key] !== "boolean") return;
     request[key] = value[key];
   }
-  if (Object.hasOwn(value, "expect")) {
-    const { expect } = value;
-    if (!isPlainClosedRecord(expect, ["branch", "headSha", "tree"]) || request.all) return;
-    const { branch, headSha, tree } = expect;
-    if (!isRef(branch) || !isGitSha(tree) || (headSha !== null && !isGitSha(headSha))) return;
-    request.expect = { branch, headSha, tree };
+  const { files, branch } = value;
+  if (Object.hasOwn(value, "files")) {
+    if (!isClosedArray(files, 100_000, isRepositoryRelativePath) || !files.length || request.all)
+      return;
+    request.files = files;
+  }
+  if (Object.hasOwn(value, "branch")) {
+    if (!isRef(branch)) return;
+    request.branch = branch;
   }
   return request;
 }

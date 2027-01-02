@@ -59,7 +59,7 @@ export type LiveSession = {
 
 export const MODE_LABELS: Record<LiveSessionMode, string> = {
   sandbox: "Sandbox",
-  local_isolated_subscription: "This folder only",
+  local_isolated_subscription: "Local sandbox",
   unknown: "Unknown mode",
   direct_local: "Full access",
   ssh: "SSH",

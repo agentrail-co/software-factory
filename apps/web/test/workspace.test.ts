@@ -1,6 +1,5 @@
 import {
   type DaemonPtySessionView,
-  type DaemonSessionMode,
   type PtyServerFrame,
   parseDiffLineComments,
 } from "@agentrail/contracts";
@@ -408,53 +407,29 @@ describe("worktrees and runs by repository", () => {
     expect(syncText(row("ahead")?.status)).toBe("↑2 ↓1");
   });
 
-  it("renders the sidebar, with the modes named in full", () => {
+  it("renders the sidebar as a plain task list with a New task button", () => {
     const local = {
       onAddRepo() {},
-      onAllowFullAccess: async () => ({ ok: true as const }),
-      onOpenChanges() {},
-      onCreateWorktree: async () => ({ ok: true as const }),
+      onNewTask() {},
+      onTerminal: async () => ({ ok: true as const }),
       onRemoveWorktree: async () => ({ ok: true as const }),
-      onLaunch: async () => ({ ok: true as const }),
       onOpenSession() {},
+      onRemoveSession: async () => ({ ok: true as const }),
+      onOpenChanges() {},
     };
     const html = renderToStaticMarkup(
       createElement(WorktreeSidebar, { groups, local, onOpenRun() {} }),
     );
-    for (const text of [
-      "Governed Sandbox",
-      "Full access",
-      "This folder only",
-      "Create a worktree",
-      "Changes (4)",
-      "1 staged · 2 unstaged · 1 new",
-      "1 of 3 checks failing",
-      "Remove worktree",
-    ])
+    for (const text of ["New task", "Add a project…", "1 of 3 checks failing"])
       expect(html).toContain(text);
-    // Where an agent works and what it may touch are two controls
-    expect(html).not.toMatch(/Start isolated|Direct Local/);
-
-    // What can't start says so before anyone tries, and the default stays what it was
-    const limited = groups.map((g) => ({ ...g, directLocal: false, launch: "sandbox" as const }));
-    const shown = (modes?: DaemonSessionMode[]) =>
-      renderToStaticMarkup(
-        createElement(WorktreeSidebar, {
-          groups: limited,
-          local: { ...local, modes },
-          onOpenRun() {},
-        }),
-      );
-    expect(shown(["local_byos"])).toContain("Not available in this version yet.");
-    expect(shown(["local_byos"])).toMatch(/<option value="sandbox" selected="">This folder only/);
-    for (const modes of [undefined, ["sandbox" as const]])
-      expect(shown(modes)).not.toContain("Not available");
+    // No old cards or legacy mode names
+    expect(html).not.toMatch(/Start isolated|Direct Local|This folder only/);
 
     const browser = renderToStaticMarkup(
       createElement(WorktreeSidebar, { groups: [], onOpenRun() {} }),
     );
     expect(browser).toContain("need the desktop app");
-    expect(browser).not.toContain("Add repository");
+    expect(browser).not.toContain("Add a project");
   });
 });
 
@@ -1060,20 +1035,12 @@ describe("the workspace in the app", () => {
 });
 
 describe("the tools beside the panes", () => {
-  it("has a button for each, and says which is open", () => {
+  it("shows a close button for the open panel and a More menu", () => {
     const html = renderToStaticMarkup(
-      createElement(WorkspaceTools, { tool: "vault", onTool() {}, onLaunch() {} }),
+      createElement(WorkspaceTools, { tool: "vault", onTool() {}, onPick() {} }),
     );
-    for (const label of [
-      "Launch fleet…",
-      "Preview",
-      "Agents",
-      "Session Vault",
-      "Guides &amp; connectors",
-    ])
-      expect(html).toContain(label);
-    expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
-    expect(html).toMatch(/aria-pressed="true"[^>]*aria-keyshortcuts="Meta\+Shift\+F/);
+    expect(html).toContain("Close session vault");
+    expect(html).toContain('aria-label="More"');
   });
 
   it("gives the panels runs in the contract's shape", () => {

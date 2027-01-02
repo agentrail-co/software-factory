@@ -17,6 +17,7 @@ import {
   isBoundedText,
   isClosedArray,
   isId,
+  isPermissionMode,
   isPlainClosedRecord,
   isRepositoryRelativePath,
   isRunId,
@@ -236,6 +237,7 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
         title: isText(512),
         branch: isText(512),
         harness: isText(128),
+        permissionMode: isPermissionMode,
         cols: isDimension,
         rows: isDimension,
         runId: isRunId,
@@ -461,7 +463,11 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
             const body = parseBody(
               raw,
               { path: isPath },
-              { remote: name, setUpstream: (v) => typeof v === "boolean" },
+              {
+                remote: name,
+                setUpstream: (v) => typeof v === "boolean",
+                branch: (branch) => !!parseWorktreeCreateRequest({ repoRoot: "/", branch }),
+              },
             ) as WorktreePushRequest;
             const { path } = await worktreeAt(body.path);
             return unwrap(await worktrees.push({ ...body, path }));
@@ -495,8 +501,6 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
             pid: process.pid,
             activeSessions: pty.list().filter((session) => session.status !== "exited").length,
             uptimeMs: now() - startedAt,
-            /** What a session can be started with, so an app needn't offer what will be refused. */
-            modes: pty.modes,
           }),
         };
       case "sessions":

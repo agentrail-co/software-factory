@@ -6,6 +6,7 @@
 import type {
   DaemonRepoView,
   DaemonSessionMode,
+  PermissionMode,
   PtyClientFrame,
   PtyServerFrame,
   WorktreeChangesView,
@@ -37,11 +38,13 @@ export type LaunchProfile = "shell" | "claude-code" | "codex" | "opencode" | "ge
 
 /** Everything a page may ask of the workspace daemon. No call names a command to run. */
 export type DaemonCall =
-  | { op: "health" }
   | { op: "sessions.list" }
   | {
       op: "sessions.create";
       profile: LaunchProfile;
+      /** Both only for an agent that has permission modes: Claude Code and Codex. */
+      permissionMode?: PermissionMode;
+      prompt?: string;
       repoRoot: string;
       worktreePath?: string;
       mode: DaemonSessionMode;

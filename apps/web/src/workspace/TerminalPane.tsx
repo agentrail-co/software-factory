@@ -4,12 +4,12 @@
  */
 import type { DaemonPtySessionView } from "@agentrail/contracts";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Badge } from "../components/ui/badge.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { SegmentedControl } from "../components/ui/segmented-control.tsx";
 import { type ChatEntry, chatTrail } from "./chat.ts";
 import type { StreamState } from "./desktop.ts";
 import { inputSender, sendFrame, type WorkspaceHost } from "./host.ts";
+import { Icon } from "./Menu.tsx";
 import { composer, type PaneMode, STATUS_TEXT, sessionTrust, toggledMode } from "./model.ts";
 import {
   type CreateTerminalRenderer,
@@ -22,13 +22,6 @@ const MODE_OPTIONS: { value: PaneMode; label: string }[] = [
   { value: "terminal", label: "Terminal" },
   { value: "split", label: "Both" },
 ];
-const STATUS_TONE = {
-  starting: "info",
-  running: "info",
-  waiting_input: "warning",
-  idle: "neutral",
-  exited: "neutral",
-} as const;
 
 export type TerminalPaneProps = {
   host: WorkspaceHost;
@@ -135,19 +128,22 @@ export function TerminalPane({
   return (
     <section className="ws-session" aria-label={title} data-mode={mode}>
       <header className="ws-session__bar">
-        <Badge tone={STATUS_TONE[session.status]} dot live={session.status === "running"}>
-          {STATUS_TEXT[session.status]}
-        </Badge>
+        <span className="ws-dot" data-status={session.status} aria-hidden="true" />
+        <span className="ws-session__title" title={session.worktreePath}>
+          <b>{title}</b>
+          <small>
+            {STATUS_TEXT[session.status]} · {session.branch ?? session.worktreePath}
+          </small>
+        </span>
         <span
           className="ws-mode"
           data-mode={session.mode}
           data-trust={session.trustTier}
+          data-permission={session.permissionMode ?? "full_access"}
           title={sessionTrust(session).detail}
         >
+          {session.permissionMode && <Icon name={session.permissionMode} />}
           {sessionTrust(session).label}
-        </span>
-        <span className="ws-session__path" title={session.worktreePath}>
-          {session.branch ?? session.worktreePath}
         </span>
         {stream === "reconnecting" && <span className="sf-muted">Reconnecting…</span>}
         <span className="ws-grow" />

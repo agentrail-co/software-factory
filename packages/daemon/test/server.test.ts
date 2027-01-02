@@ -121,8 +121,6 @@ describe("daemon server: who may call it", () => {
     expect(status).toBe(200);
     expect(body).toMatchObject({ version: "1.2.3", pid: process.pid, activeSessions: 1 });
     expect(body.uptimeMs).toBeGreaterThanOrEqual(0);
-    // Limited access isn't switched on here, and the apps can say so before anyone tries
-    expect(body.modes).toEqual(["local_byos"]);
   });
 
   it("refuses a Host that isn't its own, as after DNS rebinding", async () => {
