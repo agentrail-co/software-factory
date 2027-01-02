@@ -1108,22 +1108,24 @@ export function ConfigStudioScreen({ promote }: ConfigStudioProps) {
                 </div>
               )}
 
+              <div className="sf-stack" aria-live="polite">
+                {validation?.ok && (
+                  <div className="sf-studio__banner-ok">
+                    Valid against factory/v1beta1 schemas and router CEL checks.
+                  </div>
+                )}
+                {validation?.diagnostics.map((d) => (
+                  <div
+                    key={`${d.path}:${d.pointer}:${d.code}:${d.message}`}
+                    className="sf-studio__diag"
+                  >
+                    {d.severity === "warning" && "Warning: "}
+                    <strong className="sf-mono">{d.path}</strong> {d.pointer} — {d.message}
+                  </div>
+                ))}
+              </div>
               {validation && (
                 <div className="sf-stack">
-                  {validation.ok && (
-                    <div className="sf-studio__banner-ok">
-                      Valid against factory/v1beta1 schemas and router CEL checks.
-                    </div>
-                  )}
-                  {validation.diagnostics.map((d) => (
-                    <div
-                      key={`${d.path}:${d.pointer}:${d.code}:${d.message}`}
-                      className="sf-studio__diag"
-                    >
-                      {d.severity === "warning" && "Warning: "}
-                      <strong className="sf-mono">{d.path}</strong> {d.pointer} — {d.message}
-                    </div>
-                  ))}
                   {validation.changes.map(
                     (ch) =>
                       ch.diff && (
