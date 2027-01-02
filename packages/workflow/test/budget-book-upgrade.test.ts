@@ -98,7 +98,7 @@ describe("the budget book on an upgraded store (H6)", () => {
     // The installed row is the full fold of the log, and a replay agrees.
     const full = (await now.events()).reduce(reduceBook, EMPTY_BOOK);
     expect(JSON.parse((await row()) ?? "null")).toEqual(JSON.parse(JSON.stringify(full)));
-    expect(await store.transaction((tx) => tx.get("clock", MARKER))).toBe("1");
+    expect(await store.transaction((tx) => tx.get("clock", MARKER))).toBe("2");
     expect((await now.checkLog()).matches).toBe(true);
   });
 });
@@ -150,5 +150,22 @@ describe("a retried run's groups in the book (P2-R1b 4)", () => {
     expect(
       retried(["platform"], { scopes: [{ kind: "group", id: "web" }, { kind: "factory" }] }),
     ).toEqual({ reservation: ["web"], spend: ["web"] });
+  });
+});
+
+describe("a completion delivered twice", () => {
+  it("charges the month and the reservation once per attempt", () => {
+    const stage = { id: "implement", attempt: 1 } as unknown as Record<string, unknown>;
+    const events = [
+      runEvent("r1", "work_item.created", { workItem: { repo: "acme/app" } }, START),
+      runEvent("r1", "run.created", { template: { name: "dev.issue-to-pr" }, groups: [] }, START),
+      runEvent("r1", "budget.reserved", { usd: 2, basis: "estimate" }, START + 1),
+      runEvent("r1", "stage.completed", { stage, usage: { costUsd: 0.25 } }, START + 2),
+      // The same attempt's completion again, as a later event of the stream with its own id.
+      runEvent("r1", "stage.completed", { stage, usage: { costUsd: 0.25 } }, START + 3),
+    ];
+    const book = budgetBookOf(events.reduce(reduceBook, EMPTY_BOOK));
+    expect(book.spend({ start: 0, end: Number.MAX_SAFE_INTEGER })[0]?.usd).toBe(0.25);
+    expect(book.reservations()[0]?.spentUsd).toBe(0.25);
   });
 });

@@ -36,10 +36,10 @@
  * groups, so its spend counts in its workflow's, repository's and the team's windows, and in no
  * group's. A replica folds the row in memory until it ingests its next commit.
  */
-import type { EventEnvelope, Usage } from "@agentrail/contracts";
+import type { EventEnvelope, StageInstance, Usage } from "@agentrail/contracts";
 import type { Json } from "@agentrail/core";
 import type { BudgetBook, BudgetReservation, SpendDelta } from "./contract.ts";
-import { TERMINAL } from "./state.ts";
+import { attemptKey, TERMINAL } from "./state.ts";
 
 /** The projection's name, beside the run domain's `run` and `active`. */
 export const BUDGET_BOOK = "budget";
@@ -47,7 +47,7 @@ export const BUDGET_BOOK = "budget";
  * The version of the book's fold. Raise it when `reduceBook` changes what it keeps: every store
  * then folds its row from the whole log again, once.
  */
-export const BUDGET_BOOK_VERSION = 1;
+export const BUDGET_BOOK_VERSION = 2;
 
 type BookRun = {
   workflow: string;
@@ -57,6 +57,8 @@ type BookRun = {
   reservation?: { usd: number; spentUsd: number; at: number };
   /** Refused at admission since it was created: its admission decides its groups again. */
   refused?: true;
+  /** The stage attempts whose usage this book already charged: a duplicate adds nothing. */
+  counted?: string[];
 };
 
 export type BudgetBookState = {
@@ -153,6 +155,10 @@ export function reduceBook(book: BudgetBookState, e: EventEnvelope): BudgetBookS
     case "stage.completed": {
       const usd = costOf(p.usage as Usage | undefined);
       if (usd === 0 || !run) return book;
+      // A completion delivered twice for one attempt charges the month and the reservation once.
+      const attempt = p.stage === undefined ? undefined : attemptKey(p.stage as StageInstance);
+      const counted = run.counted ?? [];
+      if (attempt !== undefined && counted.includes(attempt)) return book;
       const day = dayStart(at);
       const key = `${runId}@${day}`;
       const held = book.spend[key];
@@ -167,15 +173,17 @@ export function reduceBook(book: BudgetBookState, e: EventEnvelope): BudgetBookS
             usd,
             at: day,
           };
-      const runs = run.reservation
-        ? {
-            ...book.runs,
-            [runId]: {
-              ...run,
+      const charged: BookRun =
+        attempt === undefined ? run : { ...run, counted: [...counted, attempt] };
+      const runs = {
+        ...book.runs,
+        [runId]: run.reservation
+          ? {
+              ...charged,
               reservation: { ...run.reservation, spentUsd: run.reservation.spentUsd + usd },
-            },
-          }
-        : book.runs;
+            }
+          : charged,
+      };
       return next(runs, { ...book.spend, [key]: delta });
     }
     case "run.status_changed": {

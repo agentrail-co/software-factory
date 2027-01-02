@@ -95,6 +95,7 @@ import {
 import {
   agentAttempts,
   foldConfiguredRun,
+  RUN_VIEW_VERSION,
   type RunView,
   resolveRestrictedOutputs,
   TERMINAL,
@@ -195,6 +196,7 @@ export function runDomain(deps: DomainDeps): Domain<Json, RunViews> {
       waitClocks,
       run: {
         perStream: true,
+        version: RUN_VIEW_VERSION,
         appliesTo: (e) => e.stream.startsWith("run:"),
         initial: null,
         reduce: (view, e) => {

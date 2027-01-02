@@ -23,13 +23,17 @@ export type Projections<S extends Views> = {
     initial: S[K];
     reduce: (state: S[K], event: EventEnvelope) => S[K];
     /**
-     * A global projection's version, for one added to a domain whose stores already hold events,
-     * or one whose fold changed (P2-F76). A store records the version its row was built at
-     * (`clock`, `projection-version:<name>`); while that is below this one, the row is folded
+     * A projection's version, for one added to a domain whose stores already hold events, or one
+     * whose fold changed (P2-F76). A store records the version its row was built at (`clock`,
+     * `projection-version:<name>`; `projection-version:<name>:<stream>` on a per-stream
+     * projection, whose rows are one per stream); while that is below this one, the row is folded
      * from the whole log, once: by the writer in its next transaction, before that transaction's
      * work reads anything, and by a replica in the transaction that ingests its next commit. Until
      * then a read folds it in memory and writes nothing. Absent: the row starts at `initial` when
-     * it is absent, as before. Ignored on a per-stream projection.
+     * it is absent, as before.
+     *
+     * On a per-stream projection only a stream this store already wrote can be stale: a stream it
+     * never wrote has nothing to convert, and its row is folded event by event as it arrives.
      */
     version?: number;
   };

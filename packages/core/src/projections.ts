@@ -32,27 +32,61 @@ export function projectionStore<S extends Views>(
     JSON.stringify(definitions[name].perStream ? [name, stream] : [name]);
   const initial = (name: keyof S & string): S[typeof name] =>
     structuredClone(definitions[name].initial);
-  /** The global projections with a version: folded from the log when their row is older. */
-  const versioned = names.filter(
-    (name) => !definitions[name].perStream && definitions[name].version !== undefined,
-  );
-  const markerKey = (name: string) => `projection-version:${name}`;
+  /** The projections with a version: folded from the log when their row is older. */
+  const versioned = names.filter((name) => definitions[name].version !== undefined);
+  const markerKey = (name: string, stream?: string) =>
+    stream === undefined ? `projection-version:${name}` : `projection-version:${name}:${stream}`;
 
-  /** Whether `name`'s row is older than its version (or was never built): it must be folded. */
-  async function stale(tx: StoreTransaction, name: keyof S & string) {
+  /**
+   * A projection row's key as `[name, stream]`, or `undefined` for a row this engine did not
+   * write: the store also holds rows under keys of another shape (the migration's staging and
+   * report keys), and a sweep walks every row.
+   */
+  function parsedRowKey(key: string): [string, string?] | undefined {
+    if (!key.startsWith("[")) return undefined;
+    try {
+      const parsed: unknown = JSON.parse(key);
+      return Array.isArray(parsed) ? (parsed as [string, string?]) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Whether `name`'s row is older than its version (or was never built): it must be folded.
+   *
+   * A global projection's row is one row, built at the version its marker records. A per-stream
+   * one is a row per stream, so each stream carries its own marker: a stream this store wrote
+   * before the version and has not folded since is stale, and a stream it never wrote starts at
+   * `initial` and is folded event by event as it arrives.
+   */
+  async function stale(tx: StoreTransaction, name: keyof S & string, stream = "") {
     const version = definitions[name].version;
-    if (version === undefined || definitions[name].perStream) return false;
-    const marked = Number((await tx.get("clock", markerKey(name))) ?? 0);
+    if (version === undefined) return false;
+    if (definitions[name].perStream) {
+      // A stream with no row here is one this store never wrote: nothing to convert. Its row,
+      // or the v1 row holding every stream, is read as it is.
+      if ((await tx.get("projection", rowKey(name, stream))) === undefined) return false;
+    }
+    const marked = Number(
+      (await tx.get("clock", markerKey(name, definitions[name].perStream ? stream : undefined))) ??
+        0,
+    );
     return !(marked >= version);
   }
-  /** `name` folded from the whole log, from its initial state. */
-  async function fold<K extends keyof S & string>(tx: StoreTransaction, name: K): Promise<S[K]> {
+  /** `name` folded from the whole log, from its initial state (`stream`'s events, if per-stream). */
+  async function fold<K extends keyof S & string>(
+    tx: StoreTransaction,
+    name: K,
+    stream?: string,
+  ): Promise<S[K]> {
     let state: S[K] = structuredClone(definitions[name].initial);
     let after: string | number = 0;
     while (true) {
       const page = await tx.historyPage(after, 256);
       for (const { position, event } of page) {
         after = position;
+        if (stream !== undefined && event.stream !== stream) continue;
         if (definitions[name].appliesTo?.(event) === false) continue;
         state = definitions[name].reduce(state, event);
       }
@@ -61,9 +95,18 @@ export function projectionStore<S extends Views>(
     return JSON.parse(encode(state));
   }
   /** Writes `name`'s row folded from the log, and the version it was built at. */
-  async function install(tx: StoreTransaction, name: keyof S & string) {
-    await tx.put("projection", rowKey(name, ""), encode(await fold(tx, name)));
-    await tx.put("clock", markerKey(name), String(definitions[name].version));
+  async function install(tx: StoreTransaction, name: keyof S & string, stream?: string) {
+    const perStream = definitions[name].perStream === true;
+    await tx.put(
+      "projection",
+      rowKey(name, perStream ? (stream ?? "") : ""),
+      encode(await fold(tx, name, perStream ? stream : undefined)),
+    );
+    await tx.put(
+      "clock",
+      markerKey(name, perStream ? stream : undefined),
+      String(definitions[name].version),
+    );
   }
 
   function transaction<T>(work: (tx: StoreTransaction) => Promise<T>) {
@@ -82,10 +125,30 @@ export function projectionStore<S extends Views>(
       }
       // After the layout's conversion, which would take a folded row for a version 1 one.
       if (versioned.length > 0) {
-        const pending: (keyof S & string)[] = [];
-        for (const name of versioned) if (await stale(tx, name)) pending.push(name);
-        if (pending.length > 0 && (await mayConvert()))
-          for (const name of pending) await install(tx, name);
+        const pending: [keyof S & string, string | undefined][] = [];
+        const swept: [keyof S & string, number][] = [];
+        for (const name of versioned) {
+          const version = definitions[name].version;
+          if (version === undefined) continue;
+          if (!definitions[name].perStream) {
+            if (await stale(tx, name)) pending.push([name, undefined]);
+            continue;
+          }
+          // Every stream row this store holds is rewritten once per version, and the projection's
+          // own marker records that the sweep ran, so a later transaction reads no rows.
+          if (Number((await tx.get("clock", markerKey(name))) ?? 0) >= version) continue;
+          for (const { key } of await tx.projectionRows()) {
+            const row = parsedRowKey(key);
+            if (!row || row[0] !== name || row[1] === undefined) continue;
+            if (await stale(tx, name, row[1])) pending.push([name, row[1]]);
+          }
+          swept.push([name, version]);
+        }
+        if (await mayConvert()) {
+          for (const [name, stream] of pending) await install(tx, name, stream);
+          for (const [name, version] of swept)
+            await tx.put("clock", markerKey(name), String(version));
+        }
       }
       return work(tx);
     });
@@ -96,7 +159,8 @@ export function projectionStore<S extends Views>(
     stream: string,
   ): Promise<S[K]> {
     // A row not yet folded at its version is read as the fold, writing nothing.
-    if (await stale(tx, name)) return fold(tx, name);
+    if (await stale(tx, name, stream))
+      return fold(tx, name, definitions[name].perStream ? stream : undefined);
     const raw = await tx.get("projection", rowKey(name, stream));
     if (raw !== undefined) return JSON.parse(raw);
     if ((await tx.get("clock", "legacy-projections")) === "pending") {
@@ -126,8 +190,8 @@ export function projectionStore<S extends Views>(
   async function apply(tx: StoreTransaction, e: EventEnvelope) {
     for (const name of affected(e)) {
       // Not folded yet (a replica's, ingesting): fold the log, `e` included, and keep it.
-      if (await stale(tx, name)) {
-        await install(tx, name);
+      if (await stale(tx, name, e.stream)) {
+        await install(tx, name, definitions[name].perStream ? e.stream : undefined);
         continue;
       }
       const prev = await readRow(tx, name, e.stream);
@@ -158,8 +222,17 @@ export function projectionStore<S extends Views>(
     const live = new Map<string, Json>(defaults);
     for (const { key, value } of await tx.projectionRows()) live.set(key, JSON.parse(value));
     // A row not yet folded at its version is what a read returns: the fold.
-    for (const name of versioned)
-      if (await stale(tx, name)) live.set(rowKey(name, ""), await fold(tx, name));
+    for (const name of versioned) {
+      if (!definitions[name].perStream) {
+        if (await stale(tx, name)) live.set(rowKey(name, ""), await fold(tx, name));
+        continue;
+      }
+      for (const { key } of await tx.projectionRows()) {
+        const row = parsedRowKey(key);
+        if (!row || row[0] !== name || row[1] === undefined) continue;
+        if (await stale(tx, name, row[1])) live.set(key, await fold(tx, name, row[1]));
+      }
+    }
     const matches = isDeepStrictEqual(rows, live);
     const rebuilt: Record<string, Json> = Object.create(null);
     for (const name of names)
