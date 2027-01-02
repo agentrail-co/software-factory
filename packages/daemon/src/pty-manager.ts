@@ -84,6 +84,8 @@ export interface PtyConnection {
 }
 
 export interface PtyManager {
+  /** The modes this manager has a way to start. */
+  readonly modes: readonly DaemonSessionMode[];
   create(input: PtyCreateInput): DaemonResult<DaemonPtySessionView>;
   list(): DaemonPtySessionView[];
   get(id: string): DaemonPtySessionView | undefined;
@@ -487,6 +489,8 @@ export function createPtyManager(options: PtyManagerOptions): PtyManager {
   }
 
   const manager: PtyManager = {
+    modes: (Object.keys(spawners) as DaemonSessionMode[]).filter((mode) => spawners[mode]),
+
     create(input) {
       if (closed) return fail("the daemon is shutting down");
       const spawner = spawners[input.mode];

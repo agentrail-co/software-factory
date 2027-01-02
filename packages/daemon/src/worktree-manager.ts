@@ -12,20 +12,20 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
-  rmSync,
   statSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import {
   isBoundedText,
+  isGitSha,
   isRepositoryRelativePath,
   parseWorktreeCreateRequest,
   type ResourcesResponse,
+  type WorktreeChangesView,
+  type WorktreeCommitRequest,
   type WorktreeDiffView,
   type WorktreeDraftPrRequest,
   type WorktreeDraftPrResult,
@@ -44,6 +44,7 @@ import {
 } from "@agentrail/sandbox/shared-caches";
 import { type CommandOutcome, runCommand } from "./exec.ts";
 import type { DaemonResult } from "./pty-manager.ts";
+import { createWorktreeChanges } from "./worktree-changes.ts";
 import { hooksDigest, parseWorktreeConfig, WORKTREE_CONFIG_PATH } from "./worktree-config.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
@@ -112,8 +113,9 @@ export interface WorktreeManager {
     options?: HookConsent & { /** Update from `origin` first. Default true. */ fetch?: boolean },
   ): Promise<DaemonResult<CreatedWorktree>>;
   getGitStatus(path: string): Promise<DaemonResult<WorktreeGitStatusView>>;
-  /** Against HEAD when `staged`; otherwise against the index, with new files in full. */
-  diff(path: string, staged: boolean): Promise<DaemonResult<WorktreeDiffView>>;
+  /** All tracked changes, or one file's, which may also be a file Git doesn't track yet. */
+  diff(path: string, staged: boolean, file?: string): Promise<DaemonResult<WorktreeDiffView>>;
+  getChanges(path: string): Promise<DaemonResult<WorktreeChangesView>>;
   push(input: WorktreePushRequest): Promise<DaemonResult<WorktreePushResult>>;
   /** Opens a draft, or answers with the branch's open pull request when it already has one. */
   draftPr(input: WorktreeDraftPrRequest): Promise<DaemonResult<WorktreeDraftPrResult>>;
@@ -121,10 +123,10 @@ export interface WorktreeManager {
   findPr(path: string): Promise<DaemonResult<WorktreePrView>>;
   stageFiles(path: string, files: readonly string[]): Promise<DaemonResult<null>>;
   unstageFiles(path: string, files: readonly string[]): Promise<DaemonResult<null>>;
-  /** Commits what is staged, or everything with `all`. */
+  /** Commits what is staged, everything with `all`, or only what was reviewed with `expect`. */
   commitWorktree(
     path: string,
-    input: { message: string; all?: boolean; signoff?: boolean } & Pick<HookConsent, "allowHooks">,
+    input: Omit<WorktreeCommitRequest, "path"> & Pick<HookConsent, "allowHooks">,
   ): Promise<DaemonResult<{ commit: string }>>;
   /** Refuses the main checkout, and work that would be lost unless `force` is true. */
   removeWorktree(
@@ -261,8 +263,6 @@ export function parseGitStatus(output: string): WorktreeGitStatusView {
   };
   for (const line of output.split("\n")) {
     if (line.startsWith("# branch.head ")) view.branch = line.slice("# branch.head ".length);
-    else if (line.startsWith("# branch.upstream "))
-      view.upstream = line.slice("# branch.upstream ".length);
     else if (line.startsWith("# branch.ab ")) {
       const counts = /\+(\d+) -(\d+)/.exec(line);
       view.ahead = Number(counts?.[1] ?? 0);
@@ -386,6 +386,70 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
       return;
     const head = await git(path, ["rev-parse", "--verify", `refs/heads/${branch}^{commit}`]);
     if (head.ok) return { branch, headSha: head.stdout.trim() };
+  }
+
+  const changes = createWorktreeChanges(git);
+
+  const gh = (cwd: string, args: readonly string[], stdin = "") =>
+    (options.runGh ?? runCommand)(["gh", ...args], {
+      cwd,
+      env: { ...gitEnv(), GH_PROMPT_DISABLED: "1" },
+      timeoutMs: GIT_TIMEOUT_MS,
+      stdin,
+    });
+
+  /** The remote Git itself would push this branch to. Undefined when that isn't a named one. */
+  async function pushRemote(path: string, branch: string): Promise<string | undefined> {
+    const remotes = (await git(path, ["remote"])).stdout.split("\n").filter(Boolean);
+    for (const key of [
+      `branch.${branch}.pushRemote`,
+      "remote.pushDefault",
+      `branch.${branch}.remote`,
+    ]) {
+      const name = (await git(path, ["config", "--get", key])).stdout.trim();
+      // "." is this repository: a branch made from a local one
+      if (name && name !== ".") return remotes.includes(name) ? name : undefined;
+    }
+    return remotes.includes("origin") ? "origin" : remotes.length === 1 ? remotes[0] : undefined;
+  }
+
+  /**
+   * Where the branch goes and what is there, always under its own name. What it tracks is another
+   * question: a branch made from origin/main tracks that, and was never pushed.
+   */
+  async function publishTarget(
+    path: string,
+    branch: string,
+    headSha: string,
+  ): Promise<WorktreeChangesView["publish"]> {
+    if (/^(main|master)$/i.test(branch)) return null;
+    const remote = await pushRemote(path, branch);
+    if (!remote) return null;
+    const seen = await git(path, [
+      "rev-parse",
+      "--verify",
+      "--quiet",
+      `refs/remotes/${remote}/${branch}^{commit}`,
+    ]);
+    if (!seen.ok) return { remote, pushedSha: null, ahead: 0, behind: 0 };
+    const pushedSha = seen.stdout.trim();
+    const counts = await git(path, [
+      "rev-list",
+      "--left-right",
+      "--count",
+      `${pushedSha}...${headSha}`,
+    ]);
+    const [behind = 0, ahead = 0] = counts.stdout.trim().split(/\s+/).map(Number);
+    return { remote, pushedSha, ahead, behind };
+  }
+
+  /** Whose repository a remote is, read from its address. The address itself goes nowhere. */
+  async function repoOf(path: string, remote: string) {
+    const url = (await git(path, ["remote", "get-url", "--push", "--", remote])).stdout.trim();
+    // git@host:owner/name or scheme://host/owner/name. A folder on this computer has no owner.
+    const match =
+      /^(?:[\w.+-]+:\/\/[^/]+\/|[^/@:]+@[^/:]+:\/?)([^/:@]+)\/([^/]+?)(?:\.git)?\/?$/.exec(url);
+    return match?.[1] && match[2] ? { owner: match[1], name: match[2] } : undefined;
   }
 
   const manager: WorktreeManager = {
@@ -571,65 +635,21 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
       return { ok: true, value: parseGitStatus(outcome.stdout) };
     },
 
-    async diff(path, staged) {
+    async diff(path, staged, file) {
+      if (file !== undefined) return changes.fileDiff(path, file, staged);
       const head = await git(path, ["rev-parse", "--verify", "--quiet", "HEAD"]);
       const headSha = head.ok ? head.stdout.trim() : null;
-      const args = [
+      const result = await git(path, [
         "--no-optional-locks",
-        "-c",
-        "core.quotePath=false",
         "diff",
         "--no-ext-diff",
         "--no-textconv",
         "--no-color",
-        // The person's diff.noprefix and the like must not change what a reader has to parse
-        "--src-prefix=a/",
-        "--dst-prefix=b/",
         "--ignore-submodules=dirty",
         ...(staged ? ["--cached", ...(headSha ? [headSha] : [])] : []),
         "--",
-      ];
-      const run = async (): Promise<DaemonResult<CommandOutcome>> => {
-        const read = async (indexFile?: string): Promise<DaemonResult<CommandOutcome>> => {
-          const outcome = await git(path, args, indexFile ? { indexFile } : {});
-          return outcome.ok
-            ? { ok: true, value: outcome }
-            : problem("could not read diff", outcome);
-        };
-        if (staged) return read();
-        const others = await git(path, ["ls-files", "--others", "--exclude-standard", "-z"]);
-        if (!others.ok) return problem("could not list new files", others);
-        if (!others.stdout) return read();
-        // Git leaves new files out of a diff until its index names them. A copy of the index can
-        // name them without touching what the person, or an agent at work, has staged.
-        const index = await git(path, ["rev-parse", "--git-path", "index"]);
-        if (!index.ok) return problem("could not find the index", index);
-        const dir = mkdtempSync(join(tmpdir(), "sf-index-"));
-        try {
-          const indexFile = join(dir, "index");
-          const source = resolve(path, index.stdout.trim());
-          if (existsSync(source)) copyFileSync(source, indexFile);
-          const named = await git(
-            path,
-            [
-              "--literal-pathspecs",
-              "-c",
-              "advice.addEmbeddedRepo=false",
-              "add",
-              "--intent-to-add",
-              "--pathspec-from-file=-",
-              "--pathspec-file-nul",
-            ],
-            { indexFile, stdin: others.stdout },
-          );
-          return named.ok ? await read(indexFile) : problem("could not read the new files", named);
-        } finally {
-          rmSync(dir, { recursive: true, force: true });
-        }
-      };
-      const outcome = await run();
-      if (!outcome.ok) return outcome;
-      const result = outcome.value;
+      ]);
+      if (!result.ok) return problem("could not read diff", result);
       // exec.ts stops capturing after this many characters (including the last chunk).
       const captureLimit = 16 * 1024 * 1024;
       return {
@@ -644,10 +664,21 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
       };
     },
 
-    async push({ path, remote = "origin", setUpstream = false }) {
+    async getChanges(path) {
+      const read = await changes.read(path);
+      if (!read.ok) return read;
+      const { branch, headSha } = read.value;
+      const publish = branch && headSha ? await publishTarget(path, branch, headSha) : null;
+      return { ok: true, value: { ...read.value, publish } };
+    },
+
+    async push({ path, remote: asked, setUpstream = false }) {
       const topic = await topicBranch(path);
       if (!topic)
         return fail("could not push: main, master and a detached HEAD aren't pushed from here");
+      const remote = asked ?? (await pushRemote(path, topic.branch));
+      if (!remote)
+        return fail("could not push: this repository has no remote to push this branch to");
       if (
         !/^[a-zA-Z0-9_][a-zA-Z0-9._-]*$/.test(remote) ||
         !(await git(path, ["remote", "get-url", "--push", "--", remote])).ok
@@ -678,42 +709,37 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
       const topic = await topicBranch(path);
       if (!topic)
         return fail("could not open a pull request: switch to a branch other than main first");
-      const [upstream, originRef] = await Promise.all([
-        git(path, ["rev-parse", "--verify", "--quiet", "@{u}"]),
-        git(path, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${topic.branch}`]),
-      ]);
-      const pushed =
-        (upstream.ok && upstream.stdout.trim() === topic.headSha) ||
-        (originRef.ok && originRef.stdout.trim() === topic.headSha);
-      if (!pushed) {
+      const target = await publishTarget(path, topic.branch, topic.headSha);
+      if (target?.pushedSha !== topic.headSha)
         return fail("push the current commit before opening a draft PR");
-      }
-      const result = await (options.runGh ?? runCommand)(
+      // A bare branch name means the repository the pull request goes to. From a fork, the
+      // branch is somewhere else, and has to be named with its owner.
+      const base = await gh(path, ["repo", "view", "--json", "nameWithOwner"]);
+      const into = base.ok && /"nameWithOwner":"([^"]+)"/.exec(base.stdout)?.[1];
+      if (!into) return ghProblem("could not open a pull request", base);
+      const from = await repoOf(path, target.remote);
+      const fork = from && `${from.owner}/${from.name}`.toLowerCase() !== into.toLowerCase();
+      const result = await gh(
+        path,
         [
-          "gh",
           "pr",
           "create",
           "--draft",
           "--head",
-          topic.branch,
+          fork ? `${from.owner}:${topic.branch}` : topic.branch,
           "--title",
           title,
           "--body-file",
           "-",
           ...(baseRef ? ["--base", baseRef] : []),
         ],
-        {
-          cwd: path,
-          env: { ...gitEnv(), GH_PROMPT_DISABLED: "1" },
-          timeoutMs: GIT_TIMEOUT_MS,
-          stdin: body,
-        },
+        body,
       );
       if (!result.ok && /already exists/i.test(result.stderr)) {
         const found = await manager.findPr(path);
         if (found.ok && found.value.pr) {
-          const { number, url } = found.value.pr;
-          return { ok: true, value: { path, number, url, headSha: topic.headSha } };
+          const { number, url, headSha } = found.value.pr;
+          return { ok: true, value: { path, number, url, headSha } };
         }
       }
       if (!result.ok) return ghProblem("could not open a pull request", result);
@@ -726,27 +752,25 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
     },
 
     async findPr(path) {
+      const none = { ok: true, value: { path, pr: null } } as const;
       const topic = await topicBranch(path);
-      if (!topic) return { ok: true, value: { path, pr: null } };
-      const result = await (options.runGh ?? runCommand)(
-        [
-          "gh",
-          "pr",
-          "list",
-          "--head",
-          topic.branch,
-          "--state",
-          "open",
-          "--json",
-          "number,url,state,isCrossRepository,headRefOid",
-        ],
-        {
-          cwd: path,
-          env: { ...gitEnv(), GH_PROMPT_DISABLED: "1" },
-          timeoutMs: FETCH_TIMEOUT_MS,
-          stdin: "",
-        },
-      );
+      const target = topic && (await publishTarget(path, topic.branch, topic.headSha));
+      if (!topic || !target?.pushedSha) return none;
+      const from = await repoOf(path, target.remote);
+      const fields =
+        "number,url,state,headRefName,headRefOid,headRepositoryOwner,headRepository,isCrossRepository";
+      const result = await gh(path, [
+        "pr",
+        "list",
+        "--head",
+        topic.branch,
+        "--state",
+        "open",
+        "--limit",
+        "100",
+        "--json",
+        fields,
+      ]);
       if (!result.ok) return ghProblem("could not look for a pull request", result);
       let rows: unknown;
       try {
@@ -754,37 +778,37 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
       } catch {
         return fail("could not look for a pull request: gh answered with something unexpected");
       }
+      const same = (a: unknown, b: string) =>
+        typeof a === "string" && a.toLowerCase() === b.toLowerCase();
       for (const row of Array.isArray(rows) ? rows : []) {
-        const { number, url, state, isCrossRepository, headRefOid } = row ?? {};
-        // Someone's fork can have a branch of the same name
-        if (isCrossRepository && headRefOid !== topic.headSha) continue;
+        const { number, url, state, headRefOid: headSha } = row ?? {};
+        // `--head` knows only the branch's name, and anybody's fork can have one like it
+        const ours = from
+          ? same(row?.headRepositoryOwner?.login, from.owner) &&
+            same(row?.headRepository?.name, from.name)
+          : row?.isCrossRepository === false;
         if (
+          ours &&
+          row.headRefName === topic.branch &&
           Number.isSafeInteger(number) &&
           typeof url === "string" &&
           url.startsWith("https://") &&
-          typeof state === "string"
+          typeof state === "string" &&
+          isGitSha(headSha)
         )
-          return { ok: true, value: { path, pr: { number, url, state } } };
+          return { ok: true, value: { path, pr: { number, url, state, headSha } } };
       }
-      return { ok: true, value: { path, pr: null } };
+      return none;
     },
 
-    async stageFiles(path, files) {
-      const invalid = checkFiles(files);
-      if (invalid) return invalid;
-      const outcome = await git(path, ["--literal-pathspecs", "add", "--all", "--", ...files]);
-      return outcome.ok ? { ok: true, value: null } : problem("could not stage", outcome);
-    },
+    stageFiles: async (path, files) => checkFiles(files) ?? changes.stage(path, files),
 
-    async unstageFiles(path, files) {
-      const invalid = checkFiles(files);
-      if (invalid) return invalid;
-      const outcome = await git(path, ["--literal-pathspecs", "reset", "--quiet", "--", ...files]);
-      return outcome.ok ? { ok: true, value: null } : problem("could not unstage", outcome);
-    },
+    unstageFiles: async (path, files) => checkFiles(files) ?? changes.unstage(path, files),
 
-    async commitWorktree(path, { message, all = false, signoff = false, allowHooks = false }) {
+    async commitWorktree(path, input) {
+      const { message, all = false, signoff = false, allowHooks = false, expect } = input;
       if (!isBoundedText(message, 65_536)) return fail("the commit message is empty or too long");
+      if (expect) return changes.commitReviewed(path, { path, message, signoff, expect });
       if (all) {
         const staged = await git(path, ["add", "--all"]);
         if (!staged.ok) return problem("could not stage", staged);

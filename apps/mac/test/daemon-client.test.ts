@@ -49,6 +49,13 @@ describe("daemonRequest", () => {
       path: "/worktrees/pr?path=%2Fa+b%26x",
     });
     expect(daemonRequest({ op: "worktrees.pr.find" })).toBeUndefined();
+    expect(daemonRequest({ op: "worktrees.changes", path: "/w" })?.path).toBe(
+      "/worktrees/changes?path=%2Fw",
+    );
+    expect(daemonRequest({ op: "worktrees.diff", path: "/w", file: "a b&c" })?.path).toBe(
+      "/worktrees/diff?path=%2Fw&file=a+b%26c",
+    );
+    expect(daemonRequest({ op: "worktrees.diff", path: "/w", file: "../x" })).toBeUndefined();
     expect(daemonRequest({ op: "worktrees.list", repoRoot: "/a b&path=/c" })?.path).toBe(
       "/worktrees?repoRoot=%2Fa+b%26path%3D%2Fc",
     );

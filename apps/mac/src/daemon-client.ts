@@ -57,7 +57,8 @@ export type DaemonCall =
   | { op: "sessions.remove"; sessionId: string }
   | { op: "sessions.frame"; frame: PtyClientFrame }
   | { op: "repos.list" }
-  | { op: "worktrees.diff"; path: string; staged?: boolean }
+  | { op: "worktrees.changes"; path: string }
+  | { op: "worktrees.diff"; path: string; staged?: boolean; file?: string }
   | { op: "worktrees.stage" | "worktrees.unstage"; request: WorktreeStageRequest }
   | { op: "worktrees.commit"; request: WorktreeCommitRequest }
   | { op: "worktrees.gates"; request: WorktreeGateRunRequest }
@@ -155,8 +156,10 @@ export function daemonRequest(
       return { method: "GET", path: "/repos" };
     case "worktrees.diff": {
       if (!isPath(c.path) || !optional("staged", (v) => typeof v === "boolean")) return;
+      if (!optional("file", isRepositoryRelativePath)) return;
       const query = new URLSearchParams({ path: c.path as string });
       if (c.staged !== undefined) query.set("staged", String(c.staged));
+      if (c.file !== undefined) query.set("file", String(c.file));
       return { method: "GET", path: `/worktrees/diff?${query}` };
     }
     case "worktrees.stage":
@@ -217,6 +220,11 @@ export function daemonRequest(
       return when(isPath(c.repoRoot), {
         method: "GET",
         path: `/worktrees?${new URLSearchParams({ repoRoot: String(c.repoRoot) })}`,
+      });
+    case "worktrees.changes":
+      return when(isPath(c.path), {
+        method: "GET",
+        path: `/worktrees/changes?${new URLSearchParams({ path: String(c.path) })}`,
       });
     case "worktrees.pr.find":
       return when(isPath(c.path), {

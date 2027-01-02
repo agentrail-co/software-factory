@@ -248,7 +248,7 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
       throw new HttpError(403, "the worktree belongs to another repository");
     }
     if (input.mode === "local_byos" && !grant.directLocal) {
-      throw new HttpError(403, "Direct Local has not been turned on for this repository");
+      throw new HttpError(403, "full access has not been allowed for this repository");
     }
     if (input.mode === "ssh" && !hosts.get(input.hostId ?? "")) {
       throw new HttpError(400, "no such host");
@@ -384,7 +384,7 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
           : id === undefined
             ? ["repoRoot"]
             : id === "diff"
-              ? ["path", "staged"]
+              ? ["path", "staged", "file"]
               : ["path"];
       const seen = new Set<string>();
       for (const key of searchParams.keys()) {
@@ -393,13 +393,23 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
       }
     }
     if (area === "worktrees" && id !== undefined && action === undefined) {
+      if (id === "changes")
+        return {
+          GET: async () => {
+            const { path } = await worktreeAt(searchParams.get("path"));
+            return unwrap(await worktrees.getChanges(path));
+          },
+        };
       if (id === "status" || id === "diff")
         return {
           GET: async () => {
             const staged = searchParams.get("staged") ?? "false";
             if (staged !== "true" && staged !== "false") throw new HttpError(400, "invalid staged");
+            const file = searchParams.get("file") ?? undefined;
+            if (file !== undefined && !isRepositoryRelativePath(file))
+              throw new HttpError(400, "invalid file");
             const { path } = await worktreeAt(searchParams.get("path"));
-            if (id === "diff") return unwrap(await worktrees.diff(path, staged === "true"));
+            if (id === "diff") return unwrap(await worktrees.diff(path, staged === "true", file));
             return { path, status: unwrap(await worktrees.getGitStatus(path)) };
           },
         };
@@ -485,6 +495,8 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
             pid: process.pid,
             activeSessions: pty.list().filter((session) => session.status !== "exited").length,
             uptimeMs: now() - startedAt,
+            /** What a session can be started with, so an app needn't offer what will be refused. */
+            modes: pty.modes,
           }),
         };
       case "sessions":

@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, join, relative, sep } from "node:path";
-import { type DocumentKind, validate } from "@agentrail/contracts";
+import { type DocumentKind, isWorktreeConfigFile, validate } from "@agentrail/contracts";
 import { parse, parseAllDocuments } from "yaml";
 import { record, verifyPinsIfPresent } from "./lock.ts";
 import {
@@ -45,6 +45,8 @@ function inputs(source: string): string[] {
     .flatMap((name) => {
       if (name === ".schemas" || name === ".git") return [];
       if (workspace && ["resources", "skills", "rubrics", "agents"].includes(name)) return [];
+      // The workspace daemon's own file, which is no factory document
+      if (workspace && isWorktreeConfigFile(name)) return [];
       const path = join(source, name);
       if (regular(path).isDirectory()) return inputs(path);
       return /\.(ya?ml|json)$/i.test(name) ? [path] : [];

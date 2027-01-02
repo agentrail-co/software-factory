@@ -65,6 +65,14 @@ export const MODE_LABELS: Record<LiveSessionMode, string> = {
   ssh: "SSH",
 };
 
+/** What the short name leaves out and a person has to know (ADR-0033). */
+export const MODE_NOTES: Partial<Record<LiveSessionMode, string>> = {
+  local_isolated_subscription:
+    "This agent can't read other files on the computer. It sees its own login and can use the internet, outside the factory's Rule of Two.",
+  direct_local:
+    "This agent runs as you on the computer, with all your files, logins and the internet.",
+};
+
 type Status = Pick<LiveSession, "status" | "statusLabel" | "statusKey">;
 
 const status = (

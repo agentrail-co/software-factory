@@ -8,6 +8,7 @@ import type {
   DaemonSessionMode,
   PtyClientFrame,
   PtyServerFrame,
+  WorktreeChangesView,
   WorktreeCommitRequest,
   WorktreeCreateRequest,
   WorktreeDiffView,
@@ -36,6 +37,7 @@ export type LaunchProfile = "shell" | "claude-code" | "codex" | "opencode" | "ge
 
 /** Everything a page may ask of the workspace daemon. No call names a command to run. */
 export type DaemonCall =
+  | { op: "health" }
   | { op: "sessions.list" }
   | {
       op: "sessions.create";
@@ -56,7 +58,9 @@ export type DaemonCall =
 /** Reading and publishing one checkout. The daemon checks each again and never forces anything. */
 export type GitCall =
   | { op: "repos.list" }
-  | { op: "worktrees.diff"; path: string; staged?: boolean }
+  /** One moment of the checkout: what is staged, what isn't, and where the branch is pushed. */
+  | { op: "worktrees.changes"; path: string }
+  | { op: "worktrees.diff"; path: string; staged?: boolean; file?: string }
   | { op: "worktrees.stage" | "worktrees.unstage"; request: WorktreeStageRequest }
   /** `signoff` adds the checkout's own Git identity. A page can't name another one. */
   | { op: "worktrees.commit"; request: WorktreeCommitRequest }
@@ -67,6 +71,7 @@ export type GitCall =
 /** What the daemon answers to each of them, in `DaemonReply.value`. */
 export type GitAnswer = {
   "repos.list": RepoView[];
+  "worktrees.changes": WorktreeChangesView;
   "worktrees.diff": WorktreeDiffView;
   "worktrees.stage": WorktreeStageResult;
   "worktrees.unstage": WorktreeStageResult;

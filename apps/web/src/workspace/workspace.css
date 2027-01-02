@@ -827,6 +827,14 @@ button.ws-line__no:hover {
   }
 }
 
+.ws-session__access {
+  margin: 0;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--sf-border);
+  color: var(--sf-muted);
+  font-size: 12px;
+}
+
 /* ---- a worktree's changes ---- */
 
 .ws-changes {
@@ -844,6 +852,10 @@ button.ws-line__no:hover {
 }
 .ws-changes__done {
   color: var(--sf-pass-fg);
+}
+.ws-changes__files > li {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 32px;
 }
 .ws-changes__files {
   display: grid;
@@ -872,12 +884,6 @@ button.ws-line__no:hover {
 }
 .ws-changes__kind:is([data-kind="deleted"], [data-kind="conflicted"]) {
   color: var(--sf-fail-fg);
-}
-.ws-changes__count {
-  flex: none;
-  color: var(--sf-muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
 }
 .ws-changes__files .ws-diff {
   max-height: 50vh;

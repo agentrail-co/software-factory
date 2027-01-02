@@ -355,6 +355,7 @@ function Workspace({
         }
       : undefined;
   const local = host && {
+    modes: data.modes,
     ...(showChanges ? { onOpenChanges: showChanges } : {}),
     onAddRepo: async () => {
       const result = await host.repos.add();

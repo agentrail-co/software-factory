@@ -7,6 +7,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { isWorktreeConfigFile } from "@agentrail/contracts";
 import { SCHEMA_DIR } from "./editor.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -47,7 +48,8 @@ export function diffOtherFiles(
   before: Workspace | undefined,
   after: Workspace | undefined,
 ): FileChange[] {
-  const tracked = (rel: string) => !rel.startsWith(`${SCHEMA_DIR}/`);
+  // Neither the schemas nor the workspace daemon's file changes what the factory does
+  const tracked = (rel: string) => !rel.startsWith(`${SCHEMA_DIR}/`) && !isWorktreeConfigFile(rel);
   const names = [...new Set([...(before?.otherFiles ?? []), ...(after?.otherFiles ?? [])])]
     .filter(tracked)
     .sort();

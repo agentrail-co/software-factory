@@ -1,5 +1,6 @@
 import {
   type DaemonPtySessionView,
+  type DaemonSessionMode,
   type PtyServerFrame,
   parseDiffLineComments,
 } from "@agentrail/contracts";
@@ -433,6 +434,21 @@ describe("worktrees and runs by repository", () => {
       expect(html).toContain(text);
     // Where an agent works and what it may touch are two controls
     expect(html).not.toMatch(/Start isolated|Direct Local/);
+
+    // What can't start says so before anyone tries, and the default stays what it was
+    const limited = groups.map((g) => ({ ...g, directLocal: false, launch: "sandbox" as const }));
+    const shown = (modes?: DaemonSessionMode[]) =>
+      renderToStaticMarkup(
+        createElement(WorktreeSidebar, {
+          groups: limited,
+          local: { ...local, modes },
+          onOpenRun() {},
+        }),
+      );
+    expect(shown(["local_byos"])).toContain("Not available in this version yet.");
+    expect(shown(["local_byos"])).toMatch(/<option value="sandbox" selected="">This folder only/);
+    for (const modes of [undefined, ["sandbox" as const]])
+      expect(shown(modes)).not.toContain("Not available");
 
     const browser = renderToStaticMarkup(
       createElement(WorktreeSidebar, { groups: [], onOpenRun() {} }),

@@ -178,6 +178,9 @@ export function TerminalPane({
           aria-label="Session view"
         />
       </header>
+      {session.trustTier === "local_isolated_subscription" && (
+        <p className="ws-session__access">{sessionTrust(session).detail}</p>
+      )}
       {finding && shown && (
         <FindBar
           search={(query, step) => renderer.current?.search(query, step) ?? { index: 0, total: 0 }}

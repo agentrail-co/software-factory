@@ -1,5 +1,5 @@
 /** Repositories with their worktrees, sessions and active runs, and what can be done to each. */
-import type { DaemonPtySessionView } from "@agentrail/contracts";
+import type { DaemonPtySessionView, DaemonSessionMode } from "@agentrail/contracts";
 import { Fragment, useId, useState } from "react";
 import { RunStateBadge } from "../components/bits.tsx";
 import { Badge } from "../components/ui/badge.tsx";
@@ -32,6 +32,8 @@ export type SidebarProps = {
   groups: readonly RepoGroup[];
   /** Absent in a plain browser: no worktrees, sessions or local repositories. */
   local?: {
+    /** The modes a session can start with. Absent while nobody knows. */
+    modes?: readonly DaemonSessionMode[] | undefined;
     onAddRepo: () => void;
     /** Asks the person, in the desktop app's own dialog. */
     onAllowFullAccess: (root: string) => Promise<Outcome>;
@@ -120,11 +122,11 @@ export function WorktreeSidebar({ groups, local, onOpenRun, selected }: SidebarP
 const ACCESS = {
   sandbox: {
     label: "This folder only",
-    note: "Can't read your other files or commit.",
+    note: "Can't read your other files or commit. It sees its own login and can use the internet.",
   },
   local_byos: {
     label: "Full access",
-    note: "Runs as you, with all your files and logins.",
+    note: "Runs as you, with all your files, logins and the internet.",
   },
 } as const;
 
@@ -163,6 +165,7 @@ function WorktreeItem({
     setBusy(false);
     setProblem(result.ok ? "" : result.error);
   };
+  const offered = local?.modes?.includes(access) ?? true;
   const choose = (next: RepoGroup["launch"]) => {
     setChosen(next);
     if (next === "sandbox" || group.directLocal || !local) return;
@@ -287,12 +290,15 @@ function WorktreeItem({
               ))}
             </select>
           </label>
-          <p>{ACCESS[access].note}</p>
+          <p>
+            {!offered && <strong>Not available in this version yet. </strong>}
+            {ACCESS[access].note}
+          </p>
           <div className="ws-tree__actions">
             <Button
               size="sm"
               variant="secondary"
-              disabled={busy}
+              disabled={busy || !offered}
               onClick={() =>
                 void act(
                   local.onLaunch({

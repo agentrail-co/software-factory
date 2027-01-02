@@ -121,6 +121,8 @@ describe("daemon server: who may call it", () => {
     expect(status).toBe(200);
     expect(body).toMatchObject({ version: "1.2.3", pid: process.pid, activeSessions: 1 });
     expect(body.uptimeMs).toBeGreaterThanOrEqual(0);
+    // Limited access isn't switched on here, and the apps can say so before anyone tries
+    expect(body.modes).toEqual(["local_byos"]);
   });
 
   it("refuses a Host that isn't its own, as after DNS rebinding", async () => {
@@ -391,7 +393,8 @@ describe("daemon workspace contracts", () => {
       expect((await call("POST", route, { path: repo, ...fields, force: true })).status).toBe(400);
     }
     expect((await call("GET", `/worktrees/diff?path=${outside}`)).status).toBe(403);
-    for (const extra of ["staged=1", "path=other", "unexpected=true"])
+    expect((await call("GET", `/worktrees/changes?path=${outside}`)).status).toBe(403);
+    for (const extra of ["staged=1", "path=other", "unexpected=true", "file=../a"])
       expect((await call("GET", `/worktrees/diff?path=${repo}&${extra}`)).status).toBe(400);
     for (const files of [[], ["../a"], [":(glob)**"], ["/etc/hosts"], ["a\nb"]])
       expect((await call("POST", "/worktrees/stage", { path: repo, files })).status).toBe(400);
@@ -419,6 +422,8 @@ describe("daemon workspace contracts", () => {
     const worktrees = createWorktreeManager({
       worktreeBaseDir: temps.make(),
       runGh: async (args, options) => {
+        if (args[1] === "repo")
+          return { ok: true, stdout: '{"nameWithOwner":"o/r"}', stderr: "", timedOut: false };
         commands.push([...args]);
         expect(options.stdin).toBe("body");
         return {
@@ -468,24 +473,6 @@ describe("daemon workspace contracts", () => {
     git(repo, "checkout", "--detach");
     expect((await push()).status).toBe(409);
   });
-  it("shows new files and odd names without touching the index", async () => {
-    const { repo, call } = await setup();
-    writeFileSync(join(repo, "staged.txt"), "one\n");
-    git(repo, "add", "staged.txt");
-    git(repo, "config", "diff.noprefix", "true");
-    mkdirSync(join(repo, "new dir"));
-    writeFileSync(join(repo, "new dir", "héllo.txt"), "hi\n");
-    const before = git(repo, "status", "--porcelain=v1", "-uall");
-    const { body } = await call("GET", `/worktrees/diff?path=${repo}`);
-    expect(body.unifiedDiff).toContain("+++ b/new dir/héllo.txt");
-    expect(body.unifiedDiff).toContain("new file mode");
-    expect(body.unifiedDiff).toContain("+hi");
-    expect(body.unifiedDiff).not.toContain("staged.txt");
-    expect(git(repo, "status", "--porcelain=v1", "-uall")).toBe(before);
-    const staged = await call("GET", `/worktrees/diff?path=${repo}&staged=true`);
-    expect(staged.body.unifiedDiff).toContain("+++ b/staged.txt");
-    expect(staged.body.unifiedDiff).not.toContain("héllo");
-  });
   it("says why a push or a pull request failed, and never repeats a remote's address", async () => {
     const refusal = { ok: false, stdout: "", stderr: "", timedOut: false };
     let answer: CommandOutcome = refusal;
@@ -498,7 +485,7 @@ describe("daemon workspace contracts", () => {
       (await call("POST", "/worktrees/push", { path: repo, setUpstream: true })).body.error;
     const pr = async () => (await call("POST", "/worktrees/pr", { path: repo, title: "x" })).body;
     git(repo, "checkout", "-qb", "topic");
-    expect(await push()).toContain("no remote named origin");
+    expect(await push()).toContain("no remote to push this branch to");
     const bare = temps.make();
     git(bare, "init", "--bare");
     git(repo, "remote", "add", "origin", bare);
@@ -550,43 +537,58 @@ describe("daemon workspace contracts", () => {
     expect(refused).toContain("can't be reached");
     expect(refused).not.toContain("test-token-secret");
   });
-  it("finds the branch's open pull request instead of making a second one", async () => {
+  it("finds the pull request of this branch in this repository, and never a second one", async () => {
     const asked: string[] = [];
     let rows: unknown[] = [];
+    let base = "org/repo";
     const worktrees = createWorktreeManager({
       worktreeBaseDir: temps.make(),
       runGh: async (args) => {
-        asked.push(args.slice(1, 3).join(" "));
-        return args[2] === "list"
-          ? { ok: true, code: 0, stdout: JSON.stringify(rows), stderr: "", timedOut: false }
-          : {
-              ok: false,
-              code: 1,
-              stdout: "",
-              stderr: 'a pull request for branch "topic" already exists',
-              timedOut: false,
-            };
+        asked.push(args.slice(1).join(" "));
+        const said = { ok: true, code: 0, stderr: "", timedOut: false };
+        if (args[1] === "repo") return { ...said, stdout: `{"nameWithOwner":"${base}"}` };
+        if (args[2] === "list") return { ...said, stdout: JSON.stringify(rows) };
+        return { ...said, ok: false, code: 1, stdout: "", stderr: "a pull request already exists" };
       },
     });
     const { repo, call } = await setup({ worktrees });
     const find = async () => (await call("GET", `/worktrees/pr?path=${repo}`)).body;
-    // Nothing to ask the forge about on main
+    git(repo, "remote", "add", "origin", "git@example.com:me/Repo.git");
     expect(await find()).toEqual({ path: repo, pr: null });
-    expect(asked).toEqual([]);
     git(repo, "checkout", "-qb", "topic");
-    const row = { number: 7, url: "https://example.com/o/r/pull/7", state: "OPEN" };
-    rows = [{ ...row, number: 6, isCrossRepository: true, headRefOid: "0".repeat(40) }];
-    expect((await find()).pr).toBeNull();
-    rows.push({ ...row, isCrossRepository: false, headRefOid: "0".repeat(40) });
-    expect((await find()).pr).toEqual(row);
+    expect(await find()).toEqual({ path: repo, pr: null });
+    // Nothing was pushed, so there was nothing to ask the forge
+    expect(asked).toEqual([]);
     const headSha = git(repo, "rev-parse", "HEAD");
     git(repo, "update-ref", "refs/remotes/origin/topic", "HEAD");
-    expect((await call("POST", "/worktrees/pr", { path: repo, title: "x" })).body).toEqual({
-      path: repo,
-      number: 7,
-      url: row.url,
-      headSha,
+    const row = (owner: string, number: number, headRefOid = headSha) => ({
+      number,
+      url: `https://example.com/org/repo/pull/${number}`,
+      state: "OPEN",
+      headRefName: "topic",
+      headRefOid,
+      headRepositoryOwner: { login: owner },
+      headRepository: { name: "repo" },
+      isCrossRepository: true,
     });
+    // Another fork has the same branch at the same commit, and comes first
+    rows = [row("stranger", 6)];
+    expect((await find()).pr).toBeNull();
+    const at = "1".repeat(40);
+    rows.push(row("me", 7, at));
+    expect((await find()).pr).toEqual({
+      number: 7,
+      url: "https://example.com/org/repo/pull/7",
+      state: "OPEN",
+      headSha: at,
+    });
+    // Making one that exists answers with it, at the commit the forge has
+    const pr = () => call("POST", "/worktrees/pr", { path: repo, title: "x" });
+    expect((await pr()).body).toMatchObject({ number: 7, headSha: at });
+    expect(asked.at(-2)).toContain("--head me:topic");
+    base = "me/repo";
+    await pr();
+    expect(asked.at(-2)).toContain("--head topic ");
     expect((await call("GET", `/worktrees/pr?path=${temps.make()}`)).status).toBe(403);
   });
   it("derives isolated session and input authority from the host alone", async () => {

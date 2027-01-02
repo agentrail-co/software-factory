@@ -1,4 +1,4 @@
-import { isRepositoryRelativePath } from "./api.ts";
+import { isGitSha, isRepositoryRelativePath } from "./api.ts";
 import type { GateRow, GitSha } from "./generated/index.ts";
 import { isBoundedText, isClosedArray, isId, isPlainClosedRecord, isRunId } from "./mobile.ts";
 
@@ -128,11 +128,43 @@ export type WorktreeDiffView = {
 /** Shared by stage and unstage. Files are relative to the selected worktree. */
 export type WorktreeStageRequest = { path: string; files: string[] };
 export type WorktreeStageResult = { path: string; status: WorktreeGitStatusView };
+export type WorktreeChangeKind = "added" | "deleted" | "modified" | "type_changed";
+/** One file that differs, from HEAD to the index and from the index to the folder. */
+export type WorktreeChange = {
+  path: string;
+  staged?: WorktreeChangeKind;
+  unstaged?: WorktreeChangeKind;
+  /** Left by a merge. Neither side counts until someone resolves it. */
+  conflicted?: true;
+};
+/** What a person reviews before committing, all from one moment. */
+export type WorktreeChangesView = {
+  path: string;
+  /** Null when HEAD is on no branch. */
+  branch: string | null;
+  /** Null before the first commit. */
+  headSha: GitSha | null;
+  /** Git's name for the staged content, which is what a commit contains. Null with conflicts. */
+  tree: string | null;
+  files: WorktreeChange[];
+  /** A merge, rebase or the like that has to be finished first. */
+  operation: string | null;
+  /** Where the branch is pushed. Null when it can't be, such as for main. */
+  publish: {
+    remote: string;
+    /** The branch on that remote when it was last seen. Null: never pushed there. */
+    pushedSha: GitSha | null;
+    ahead: number;
+    behind: number;
+  } | null;
+};
 export type WorktreeCommitRequest = {
   path: string;
   message: string;
   all?: boolean;
   signoff?: boolean;
+  /** From the `WorktreeChangesView` that was reviewed. Anything else is refused, not committed. */
+  expect?: { branch: string; headSha: GitSha | null; tree: string };
 };
 export type WorktreePushRequest = { path: string; remote?: string; setUpstream?: boolean };
 export type WorktreePushResult = { path: string; remote: string; branch: string; headSha: GitSha };
@@ -146,14 +178,15 @@ export type WorktreeDraftPrResult = { path: string; number: number; url: string;
 /** The open pull request of the checkout's branch, as the forge knows it. */
 export type WorktreePrView = {
   path: string;
-  pr: { number: number; url: string; state: string } | null;
+  /** `headSha` is the commit the pull request is at, which can be behind this checkout. */
+  pr: { number: number; url: string; state: string; headSha: GitSha } | null;
 };
 export type WorktreeGateRunRequest = { path: string; gates?: string[] };
 export type WorktreeGateRunResult = { path: string; headSha: GitSha; gates: GateRow[] };
 
 /** Hook consent is always a host decision. */
 export function parseWorktreeCommitRequest(value: unknown): WorktreeCommitRequest | undefined {
-  if (!isPlainClosedRecord(value, ["path", "message"], ["all", "signoff"])) return;
+  if (!isPlainClosedRecord(value, ["path", "message"], ["all", "signoff", "expect"])) return;
   const { path, message } = value;
   if (
     !isBoundedText(path, 4096) ||
@@ -167,6 +200,13 @@ export function parseWorktreeCommitRequest(value: unknown): WorktreeCommitReques
     if (!Object.hasOwn(value, key)) continue;
     if (typeof value[key] !== "boolean") return;
     request[key] = value[key];
+  }
+  if (Object.hasOwn(value, "expect")) {
+    const { expect } = value;
+    if (!isPlainClosedRecord(expect, ["branch", "headSha", "tree"]) || request.all) return;
+    const { branch, headSha, tree } = expect;
+    if (!isRef(branch) || !isGitSha(tree) || (headSha !== null && !isGitSha(headSha))) return;
+    request.expect = { branch, headSha, tree };
   }
   return request;
 }
@@ -199,8 +239,6 @@ export type WorktreeHookConfig = {
 
 export type WorktreeGitStatusView = {
   branch: string;
-  /** Absent until the branch has been pushed with one. */
-  upstream?: string;
   ahead: number;
   behind: number;
   staged: number;
