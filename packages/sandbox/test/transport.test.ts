@@ -150,6 +150,38 @@ describe("fileTool framing without stdin EOF", () => {
   });
 });
 
+describe("transport failure detail", () => {
+  const fail = (stderr: string) =>
+    capture({ command: "sh", args: ["-c", 'printf "%s" "$0" >&2; exit 125', stderr] }).then(
+      () => "",
+      (error: Error) => error.message,
+    );
+  const prefix = "Sandbox transport operation failed: ";
+
+  it("cuts a long stderr at a word, with an ellipsis, instead of mid-word (#498)", async () => {
+    const stderr =
+      "Unable to find image 'checkout-factory-runner:latest' locally. docker: Error response from daemon: pull access denied for checkout-factory-runner, repository does not exist or may require 'docker login': denied: requested access to the resource is denied.";
+    const message = await fail(stderr);
+    const detail = message.slice(prefix.length);
+    expect(message.startsWith(prefix)).toBe(true);
+    expect(detail).toBe(
+      "Unable to find image 'checkout-factory-runner:latest' locally. docker: Error response from daemon: pull access denied for checkout-factory-runner, repository does not exist or may require 'docker…",
+    );
+    expect(stderr.startsWith(detail.slice(0, -1))).toBe(true);
+  });
+
+  it("keeps a short stderr whole, and cuts one long word at the limit", async () => {
+    expect(await fail("no such image")).toBe(`${prefix}no such image`);
+    expect(await fail("x".repeat(300))).toBe(`${prefix}${"x".repeat(200)}…`);
+    // A word that ends at the limit is kept whole.
+    expect(await fail(`${"x".repeat(195)} abcd next`)).toBe(`${prefix}${"x".repeat(195)} abcd…`);
+    // Output past the 512-byte capture is marked as cut even when it collapses under the limit.
+    expect(await fail(`short error${" ".repeat(600)}tail`)).toBe(`${prefix}short…`);
+    // Exactly 512 bytes were all captured, so nothing is marked as cut.
+    expect(await fail(`short error${" ".repeat(501)}`)).toBe(`${prefix}short error`);
+  });
+});
+
 describe("transport stdin handling", () => {
   it("fails promptly without waiting for timeout when an input iterable throws", async () => {
     const started = Date.now();
