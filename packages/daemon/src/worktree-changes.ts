@@ -286,7 +286,7 @@ export function createWorktreeChanges(git: Git) {
     if (sub) return fail(`${sub} is a Git submodule. Commit it in a terminal`);
     if (input.digests) {
       for (const file of input.files) {
-        const expected = input.digests[file];
+        const expected = Object.hasOwn(input.digests, file) ? input.digests[file] : undefined;
         if (!expected || fingerprintFile(path, file) !== expected) {
           return fail(`${file} changed since you reviewed it. Look again`);
         }

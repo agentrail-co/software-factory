@@ -246,7 +246,7 @@ export function parseWorktreeCommitRequest(value: unknown): WorktreeCommitReques
     if (!request.files || !digests || typeof digests !== "object" || Array.isArray(digests)) return;
     const keys = Object.keys(digests);
     if (keys.length > 100_000 || !isPlainClosedRecord(digests, keys)) return;
-    const parsed: Record<string, string> = {};
+    const parsed: Record<string, string> = Object.create(null);
     for (const key of keys) {
       const digest = (digests as Record<string, unknown>)[key];
       if (

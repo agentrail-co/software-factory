@@ -61,11 +61,15 @@ export function ChangesPane({
   const [done, setDone] = useState("");
   const [busy, setBusy] = useState<"commit" | "push" | "pr">();
   const [open, setOpen] = useState<string>();
-  /** Explicit user selection mapping file path -> reviewed digest; changed files are deselected on refresh. */
-  const [picked, setPicked] = useState<ReadonlyMap<string, string | undefined>>();
+  /** Explicit user selection mapping file path -> reviewed digest, plus any deselection notice. */
+  const [selection, setSelection] = useState<{
+    picked?: ReadonlyMap<string, string | undefined>;
+    notice: string;
+  }>({ notice: "" });
+  const picked = selection.picked;
+  const notice = selection.notice;
   /** HEAD commit the user has acknowledged; background refreshes never silently advance push target. */
   const [reviewedHead, setReviewedHead] = useState<string | null | undefined>(undefined);
-  const [notice, setNotice] = useState("");
   const [message, setMessage] = useState("");
   const [signoff, setSignoff] = useState(false);
   const [title, setTitle] = useState<string>();
@@ -83,13 +87,15 @@ export function ChangesPane({
       if (next.ok) {
         setView(next.value);
         setReviewedHead((prev) => (prev === undefined || acceptHead ? next.value.headSha : prev));
-        let deselected = 0;
-        setPicked((prev) => {
+        setSelection((prev) => {
           const choosable = next.value.files.filter(canCommit);
-          if (prev === undefined) return new Map(choosable.map((f) => [f.path, f.digest]));
+          if (prev.picked === undefined) {
+            return { picked: new Map(choosable.map((f) => [f.path, f.digest])), notice: "" };
+          }
           const byPath = new Map(choosable.map((f) => [f.path, f.digest]));
           const kept = new Map<string, string | undefined>();
-          for (const [filePath, reviewedDigest] of prev) {
+          let deselected = 0;
+          for (const [filePath, reviewedDigest] of prev.picked) {
             if (!byPath.has(filePath)) continue;
             const currentDigest = byPath.get(filePath);
             if (reviewedDigest !== undefined && currentDigest !== reviewedDigest) {
@@ -98,13 +104,14 @@ export function ChangesPane({
             }
             kept.set(filePath, currentDigest);
           }
-          return kept;
+          return {
+            picked: kept,
+            notice:
+              deselected > 0
+                ? `${deselected} ${deselected === 1 ? "file" : "files"} changed on disk and ${deselected === 1 ? "was" : "were"} deselected. Review before committing.`
+                : prev.notice,
+          };
         });
-        if (deselected > 0) {
-          setNotice(
-            `${deselected} ${deselected === 1 ? "file" : "files"} changed on disk and ${deselected === 1 ? "was" : "were"} deselected. Review before committing.`,
-          );
-        }
         setReads((n) => n + 1);
       } else setProblem(next.error);
     },
@@ -131,12 +138,12 @@ export function ChangesPane({
   const branch = view?.branch;
   const remote = view?.publish?.remote;
   const pushedSha = view?.publish?.pushedSha;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: another branch is another pull request
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another branch or remote is another pull request
   useEffect(() => {
     lookup.current++;
     setPr(undefined);
     if (pushedSha) void findPr();
-  }, [findPr, branch, pushedSha]);
+  }, [findPr, branch, remote, pushedSha]);
   // Reset the PR form whenever branch, remote, or pushed commit changes so stale fields never leak
   // biome-ignore lint/correctness/useExhaustiveDependencies: clear cached message on branch/remote switch
   useEffect(() => {
@@ -159,7 +166,7 @@ export function ChangesPane({
     setBusy(what);
     setProblem("");
     setDone("");
-    setNotice("");
+    setSelection((prev) => (prev.notice ? { ...prev, notice: "" } : prev));
     const answer = await askGit(host.daemon, call);
     if (answer.ok) then(answer.value);
     else
@@ -200,10 +207,14 @@ export function ChangesPane({
 
   const commit = () => {
     if (!view.branch) return;
-    const digests: Record<string, string> = {};
+    const digests: Record<string, string> = Object.create(null);
+    let digestCount = 0;
     for (const filePath of chosen) {
       const digest = picked?.get(filePath);
-      if (digest) digests[filePath] = digest;
+      if (digest) {
+        digests[filePath] = digest;
+        digestCount++;
+      }
     }
     const committedPaths = new Set(chosen);
     void act(
@@ -216,17 +227,17 @@ export function ChangesPane({
           ...(signoff ? { signoff } : {}),
           files: [...chosen],
           branch: view.branch,
-          ...(Object.keys(digests).length === chosen.size ? { digests } : {}),
+          ...(digestCount === chosen.size ? { digests } : {}),
         },
       },
       ({ commit: sha }) => {
         lastMessage.current = message.trim();
         setMessage("");
-        setPicked((prev) => {
-          if (!prev) return prev;
-          const next = new Map(prev);
+        setSelection((prev) => {
+          if (!prev.picked) return prev;
+          const next = new Map(prev.picked);
           for (const p of committedPaths) next.delete(p);
-          return next;
+          return { picked: next, notice: "" };
         });
         setDone(`Committed ${sha.slice(0, 7)}.`);
       },
@@ -258,8 +269,10 @@ export function ChangesPane({
             indeterminate={!all && chosen.size > 0}
             disabled={busy !== undefined || choosable.length === 0}
             onChange={() => {
-              setNotice("");
-              setPicked(new Map(all ? [] : choosable.map((f) => [f.path, f.digest])));
+              setSelection({
+                picked: new Map(all ? [] : choosable.map((f) => [f.path, f.digest])),
+                notice: "",
+              });
             }}
           />
           <ul className="ws-changes__files">
@@ -272,11 +285,10 @@ export function ChangesPane({
                 onOpen={() => setOpen(open === file.path ? undefined : file.path)}
                 chosen={chosen.has(file.path)}
                 onChoose={(on) => {
-                  setNotice("");
                   const next = new Map(picked);
                   if (on) next.set(file.path, file.digest);
                   else next.delete(file.path);
-                  setPicked(next);
+                  setSelection({ picked: next, notice: "" });
                 }}
               >
                 <FileDiff host={host} path={path} file={file} read={reads} />

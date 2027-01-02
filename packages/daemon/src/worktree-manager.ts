@@ -708,7 +708,16 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
         await git(path, ["config", `branch.${topic.branch}.merge`, ref]);
       }
       // Narrow fetch refspecs don't update refs/remotes/<remote>/<branch> on push; keep it in sync.
-      await git(path, ["update-ref", `refs/remotes/${remote}/${topic.branch}`, topic.headSha]);
+      const updatedRef = await git(path, [
+        "update-ref",
+        `refs/remotes/${remote}/${topic.branch}`,
+        topic.headSha,
+      ]);
+      if (!updatedRef.ok)
+        return problem(
+          `pushed ${topic.branch} to ${remote}, but could not update local tracking ref`,
+          updatedRef,
+        );
       const current = await topicBranch(path);
       if (current?.branch !== topic.branch || current.headSha !== topic.headSha)
         return fail("branch changed during push");
