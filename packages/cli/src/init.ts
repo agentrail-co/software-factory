@@ -118,9 +118,13 @@ function starterEdit(stack: Stack): string {
   if (stack.kind === "python") {
     const tool =
       stack.packageManager && stack.packageManager !== "pip"
-        ? ` (the starter has pip only: install ${stack.packageManager} in it first)`
+        ? ` (the starter has pip only: install ${stack.packageManager} in it first, and uncomment its /opt/venv lines, because the gates run in another directory, where ${stack.packageManager} would otherwise create a new, empty environment)`
         : "";
-    return `Edit its install lines to install your third-party dependencies${install ? ` with \`${install}\`` : ""}${tool}${note ? `: ${note}` : ""}`;
+    const pdm =
+      stack.packageManager === "pdm"
+        ? '. PDM clears PYTHONPATH, so if your tests import your package, also add `_.env = { PYTHONPATH = ".:src" }` under [tool.pdm.scripts] in pyproject.toml'
+        : "";
+    return `Edit its install lines to install your third-party dependencies${install ? ` with \`${install}\`` : ""}${tool}${note ? `: ${note}` : ""}${pdm}`;
   }
   if (stack.packageManager === "bun")
     return note

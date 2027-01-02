@@ -227,7 +227,9 @@ function detectPython(dir: string, evidence: string[]): Omit<Stack, "devcontaine
   // With plain pip the tools are modules of the environment's own Python.
   const tool = (name: string, args = "") =>
     prefix === undefined ? `python -m ${name}${args}` : `${prefix}${name}${args}`;
-  const everything = `${pyproject}\n${setupCfg}\n${toxIni}\n${requirements}`;
+  // Another tool's install never reads a leftover Pipfile, so a pytest listed there isn't installed.
+  const pipfile = pm === "pipenv" ? read(join(dir, "Pipfile")) : "";
+  const everything = `${pyproject}\n${setupCfg}\n${toxIni}\n${requirements}\n${pipfile}`;
   const commands: StackCommands = {};
 
   const pytest =
@@ -260,12 +262,12 @@ function detectPython(dir: string, evidence: string[]): Omit<Stack, "devcontaine
     commands.typecheck = tool("pyright");
     evidence.push("pyright is configured");
   }
-  // Plain pip needs a requirements file: `pip install -e .` (or `.`) in the image would make the
-  // tests import that stale copy of the package instead of the checkout under test.
+  // Never install the project itself: the tests would import the image's stale copy of the package
+  // instead of the checkout under test. So plain pip (`pip install -e .`) needs a requirements file.
   const installs: Record<string, string | undefined> = {
-    uv: "uv sync --frozen",
-    poetry: "poetry install --no-interaction",
-    pdm: "pdm install --frozen-lockfile",
+    uv: "uv sync --frozen --no-install-project",
+    poetry: "poetry install --no-interaction --no-root",
+    pdm: "pdm install --frozen-lockfile --no-self",
     pipenv: "pipenv install --dev --deploy",
     pip: requirementsFiles.length
       ? `pip install ${requirementsFiles.map((f) => `-r ${f}`).join(" ")}`

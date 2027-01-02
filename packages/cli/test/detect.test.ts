@@ -144,7 +144,7 @@ describe("detectStack", () => {
       test: "uv run pytest",
       lint: "uv run ruff check .",
       typecheck: "uv run mypy .",
-      install: "uv sync --frozen",
+      install: "uv sync --frozen --no-install-project",
     });
     expect(stack.failToPass).toBe(true);
   });
@@ -210,8 +210,40 @@ describe("detectStack", () => {
       test: "poetry run pytest",
       lint: "poetry run flake8",
       typecheck: "poetry run pyright",
-      install: "poetry install --no-interaction",
+      install: "poetry install --no-interaction --no-root",
     });
+  });
+
+  it("installs a PDM project's dependencies without the project itself", () => {
+    expect(detect({ "pyproject.toml": "", "pdm.lock": "" }).commands.install).toBe(
+      "pdm install --frozen-lockfile --no-self",
+    );
+  });
+
+  it("ignores a leftover Pipfile in a uv project", () => {
+    const stack = detect({
+      "pyproject.toml": "",
+      "uv.lock": "",
+      Pipfile: '[dev-packages]\npytest = "*"\n',
+      "tests/test_a.py": "",
+    });
+    expect(stack.packageManager).toBe("uv");
+    expect(stack.commands.test).toBe("uv run python -m unittest discover -s tests");
+    expect(stack.failToPass).toBe(false);
+  });
+
+  it("finds pytest in a Pipfile", () => {
+    const stack = detect({
+      Pipfile: '[dev-packages]\npytest = "*"\n',
+      "Pipfile.lock": "{}",
+      "tests/test_a.py": "",
+    });
+    expect(stack.packageManager).toBe("pipenv");
+    expect(stack.commands).toEqual({
+      test: "pipenv run pytest",
+      install: "pipenv install --dev --deploy",
+    });
+    expect(stack.failToPass).toBe(true);
   });
 
   it("reads a Go module, with golangci-lint when it is configured", () => {
