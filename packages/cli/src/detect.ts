@@ -227,7 +227,9 @@ function detectPython(dir: string, evidence: string[]): Omit<Stack, "devcontaine
   // With plain pip the tools are modules of the environment's own Python.
   const tool = (name: string, args = "") =>
     prefix === undefined ? `python -m ${name}${args}` : `${prefix}${name}${args}`;
-  const everything = `${pyproject}\n${setupCfg}\n${toxIni}\n${requirements}\n${read(join(dir, "Pipfile"))}`;
+  // Another tool's install never reads a leftover Pipfile, so a pytest listed there isn't installed.
+  const pipfile = pm === "pipenv" ? read(join(dir, "Pipfile")) : "";
+  const everything = `${pyproject}\n${setupCfg}\n${toxIni}\n${requirements}\n${pipfile}`;
   const commands: StackCommands = {};
 
   const pytest =

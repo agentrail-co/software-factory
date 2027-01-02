@@ -220,6 +220,18 @@ describe("detectStack", () => {
     );
   });
 
+  it("ignores a leftover Pipfile in a uv project", () => {
+    const stack = detect({
+      "pyproject.toml": "",
+      "uv.lock": "",
+      Pipfile: '[dev-packages]\npytest = "*"\n',
+      "tests/test_a.py": "",
+    });
+    expect(stack.packageManager).toBe("uv");
+    expect(stack.commands.test).toBe("uv run python -m unittest discover -s tests");
+    expect(stack.failToPass).toBe(false);
+  });
+
   it("finds pytest in a Pipfile", () => {
     const stack = detect({
       Pipfile: '[dev-packages]\npytest = "*"\n',
