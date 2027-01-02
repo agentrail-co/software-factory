@@ -10,10 +10,10 @@
 # Build from your repository root using the image tag written into `.factory/runners/default.yaml`
 # (typically `<repo>-factory-runner:latest`). Add a `.dockerignore` excluding `.git` and `target`:
 #   docker build -f action/runner/Dockerfile.rust -t <repo>-factory-runner:latest .
-FROM rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS rust
+FROM rust:1.100.1-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS rust
 RUN rustup component add clippy rustfmt
 
-FROM python:3.13-slim@sha256:7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 COPY --from=rust /usr/local/rustup /usr/local/rustup
 COPY --from=rust /usr/local/cargo/bin /usr/local/cargo/bin
 RUN apt-get update && \

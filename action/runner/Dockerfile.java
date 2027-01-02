@@ -10,9 +10,9 @@
 # (typically `<repo>-factory-runner:latest`). Add a `.dockerignore` excluding `.git`, `target`,
 # and `build` so Docker does not upload them in the build context:
 #   docker build -f action/runner/Dockerfile.java -t <repo>-factory-runner:latest .
-FROM maven:3.9-eclipse-temurin-21@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320 AS java
+FROM maven:3.10.2-eclipse-temurin-27@sha256:f290c21ed5f807f94c4d9cb4bfd7d73fa2be3b3905ee508130352935eea0e23f AS java
 
-FROM python:3.13-slim@sha256:7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 COPY --from=java /opt/java/openjdk /opt/java/openjdk
 COPY --from=java /usr/share/maven /usr/share/maven
 RUN ln -s /usr/share/maven/bin/mvn /usr/local/bin/mvn && \

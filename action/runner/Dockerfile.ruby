@@ -10,9 +10,9 @@
 # (typically `<repo>-factory-runner:latest`). Add a `.dockerignore` excluding `.git` and
 # `vendor/bundle` so Docker does not upload them in the build context:
 #   docker build -f action/runner/Dockerfile.ruby -t <repo>-factory-runner:latest .
-FROM ruby:3.4-slim@sha256:d1495ff8630c2f86d61f9bda1b8951851f90274aa840c7e62e97876f7c4b3130 AS ruby
+FROM ruby:4.0-slim@sha256:a8dbaa17068941812c9eeee3cfccf8ee4e46ca862eb70edf12659bc261b49f57 AS ruby
 
-FROM python:3.13-slim@sha256:7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 COPY --from=ruby /usr/local /usr/local
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates libyaml-0-2 && \
     rm -rf /var/lib/apt/lists/* && \

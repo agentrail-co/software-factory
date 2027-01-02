@@ -7,9 +7,9 @@
 # Build from your repository root using the image tag written into `.factory/runners/default.yaml`
 # (typically `<repo>-factory-runner:latest`). Add a `.dockerignore` excluding `.git`:
 #   docker build -f action/runner/Dockerfile.go -t <repo>-factory-runner:latest .
-FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS go
 
-FROM python:3.13-slim@sha256:7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 COPY --from=go /usr/local/go /usr/local/go
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && \
     rm -rf /var/lib/apt/lists/* && \
