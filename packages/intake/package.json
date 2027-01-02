@@ -13,7 +13,7 @@
     "@agentrail/server": "workspace:*",
     "@agentrail/verify": "workspace:*",
     "@agentrail/workflow": "workspace:*",
-    "jose": "6.2.18"
+    "jose": "6.3.1"
   },
   "devDependencies": {
     "@agentrail/directory": "workspace:*",
