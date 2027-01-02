@@ -3,6 +3,7 @@ import { type IncomingMessage, request } from "node:http";
 import { join } from "node:path";
 import type { PtyServerFrame } from "@agentrail/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import type { CommandOutcome } from "../src/exec.ts";
 import {
   createDaemonServer,
   createHostRegistry,
@@ -433,7 +434,7 @@ describe("daemon workspace contracts", () => {
     git(bare, "init", "--bare");
     git(repo, "remote", "add", "origin", bare);
     const push = () => call("POST", "/worktrees/push", { path: repo, setUpstream: true });
-    expect((await push()).status).toBe(409);
+    expect((await push()).body.error).toContain("main, master");
     git(repo, "checkout", "-qb", "master");
     expect((await push()).status).toBe(409);
     git(repo, "checkout", "-qb", "topic");
@@ -466,6 +467,127 @@ describe("daemon workspace contracts", () => {
     ]);
     git(repo, "checkout", "--detach");
     expect((await push()).status).toBe(409);
+  });
+  it("shows new files and odd names without touching the index", async () => {
+    const { repo, call } = await setup();
+    writeFileSync(join(repo, "staged.txt"), "one\n");
+    git(repo, "add", "staged.txt");
+    git(repo, "config", "diff.noprefix", "true");
+    mkdirSync(join(repo, "new dir"));
+    writeFileSync(join(repo, "new dir", "héllo.txt"), "hi\n");
+    const before = git(repo, "status", "--porcelain=v1", "-uall");
+    const { body } = await call("GET", `/worktrees/diff?path=${repo}`);
+    expect(body.unifiedDiff).toContain("+++ b/new dir/héllo.txt");
+    expect(body.unifiedDiff).toContain("new file mode");
+    expect(body.unifiedDiff).toContain("+hi");
+    expect(body.unifiedDiff).not.toContain("staged.txt");
+    expect(git(repo, "status", "--porcelain=v1", "-uall")).toBe(before);
+    const staged = await call("GET", `/worktrees/diff?path=${repo}&staged=true`);
+    expect(staged.body.unifiedDiff).toContain("+++ b/staged.txt");
+    expect(staged.body.unifiedDiff).not.toContain("héllo");
+  });
+  it("says why a push or a pull request failed, and never repeats a remote's address", async () => {
+    const refusal = { ok: false, stdout: "", stderr: "", timedOut: false };
+    let answer: CommandOutcome = refusal;
+    const worktrees = createWorktreeManager({
+      worktreeBaseDir: temps.make(),
+      runGh: async () => answer,
+    });
+    const { repo, call } = await setup({ worktrees });
+    const push = async () =>
+      (await call("POST", "/worktrees/push", { path: repo, setUpstream: true })).body.error;
+    const pr = async () => (await call("POST", "/worktrees/pr", { path: repo, title: "x" })).body;
+    git(repo, "checkout", "-qb", "topic");
+    expect(await push()).toContain("no remote named origin");
+    const bare = temps.make();
+    git(bare, "init", "--bare");
+    git(repo, "remote", "add", "origin", bare);
+    expect((await pr()).error).toContain("push the current commit");
+    expect(await push()).toBeUndefined();
+    // Someone else's commit on the same branch
+    const other = temps.make();
+    git(other, "clone", "-q", "-b", "topic", bare, ".");
+    git(
+      other,
+      "-c",
+      "user.name=O",
+      "-c",
+      "user.email=o@example.com",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "theirs",
+    );
+    git(other, "push", "-q", "origin", "topic");
+    git(repo, "commit", "-q", "--allow-empty", "-m", "ours");
+    expect(await push()).toContain("Pull them in first");
+    git(repo, "reset", "-q", "--hard", "HEAD~1");
+    git(repo, "update-ref", "refs/remotes/origin/topic", "HEAD");
+    answer = { ...refusal, stderr: "spawn gh ENOENT" };
+    expect((await pr()).error).toContain("isn't installed");
+    answer = {
+      ...refusal,
+      code: 1,
+      stderr:
+        "none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`",
+    };
+    expect((await pr()).error).toContain("no GitHub remote");
+    answer = {
+      ...refusal,
+      code: 1,
+      stderr: "To get started with GitHub CLI, please run:  gh auth login",
+    };
+    expect((await pr()).error).toContain("gh auth login");
+    answer = {
+      ...refusal,
+      code: 1,
+      stderr: "fatal: https://user:test-token-secret@example.com/x refused",
+    };
+    expect(JSON.stringify(await pr())).not.toContain("test-token-secret");
+    git(repo, "remote", "set-url", "origin", "https://user:test-token-secret@127.0.0.1:1/x.git");
+    const refused = await push();
+    expect(refused).toContain("can't be reached");
+    expect(refused).not.toContain("test-token-secret");
+  });
+  it("finds the branch's open pull request instead of making a second one", async () => {
+    const asked: string[] = [];
+    let rows: unknown[] = [];
+    const worktrees = createWorktreeManager({
+      worktreeBaseDir: temps.make(),
+      runGh: async (args) => {
+        asked.push(args.slice(1, 3).join(" "));
+        return args[2] === "list"
+          ? { ok: true, code: 0, stdout: JSON.stringify(rows), stderr: "", timedOut: false }
+          : {
+              ok: false,
+              code: 1,
+              stdout: "",
+              stderr: 'a pull request for branch "topic" already exists',
+              timedOut: false,
+            };
+      },
+    });
+    const { repo, call } = await setup({ worktrees });
+    const find = async () => (await call("GET", `/worktrees/pr?path=${repo}`)).body;
+    // Nothing to ask the forge about on main
+    expect(await find()).toEqual({ path: repo, pr: null });
+    expect(asked).toEqual([]);
+    git(repo, "checkout", "-qb", "topic");
+    const row = { number: 7, url: "https://example.com/o/r/pull/7", state: "OPEN" };
+    rows = [{ ...row, number: 6, isCrossRepository: true, headRefOid: "0".repeat(40) }];
+    expect((await find()).pr).toBeNull();
+    rows.push({ ...row, isCrossRepository: false, headRefOid: "0".repeat(40) });
+    expect((await find()).pr).toEqual(row);
+    const headSha = git(repo, "rev-parse", "HEAD");
+    git(repo, "update-ref", "refs/remotes/origin/topic", "HEAD");
+    expect((await call("POST", "/worktrees/pr", { path: repo, title: "x" })).body).toEqual({
+      path: repo,
+      number: 7,
+      url: row.url,
+      headSha,
+    });
+    expect((await call("GET", `/worktrees/pr?path=${temps.make()}`)).status).toBe(403);
   });
   it("derives isolated session and input authority from the host alone", async () => {
     let trusted = false;

@@ -588,7 +588,7 @@ export function SideBySide({ file, comments }: { file: FileChange; comments: Lin
 }
 
 /** Lines to read only: what changed between two versions or two attempts. */
-function PlainDiff({ lines }: { lines: readonly DiffLine[] }) {
+export function PlainDiff({ lines }: { lines: readonly DiffLine[] }) {
   return (
     <div className="ws-diff">
       {lines.map((line, i) =>

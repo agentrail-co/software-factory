@@ -613,10 +613,8 @@ describe("trust badges (ADR-0033)", () => {
 
   it("names the recorded tier, whatever the mode is", () => {
     const label = (over: Partial<DaemonPtySessionView>) => sessionTrust(session(over)).label;
-    expect(label({ trustTier: "local_isolated_subscription" })).toBe(
-      "Local isolated subscription · outside Rule of Two",
-    );
-    expect(label({ trustTier: "direct_local" })).toBe("Direct local");
+    expect(label({ trustTier: "local_isolated_subscription" })).toBe("This folder only");
+    expect(label({ trustTier: "direct_local" })).toBe("Full access");
     expect(label({ trustTier: "cloud_microvm" })).toBe("Cloud MicroVM");
     expect(label({ trustTier: "governed" })).toBe("Governed Sandbox");
     for (const mode of ["sandbox", "local_byos", "ssh"] as const)
@@ -627,12 +625,12 @@ describe("trust badges (ADR-0033)", () => {
     const own = session({ trustTier: "local_isolated_subscription" });
     const labels = (kind: "run" | "session") =>
       trustBadges({ kind, attachedSessions: [own] }).map((b) => b.label);
-    expect(labels("session")).toEqual(["Local isolated subscription · outside Rule of Two"]);
+    expect(labels("session")).toEqual(["This folder only"]);
     expect(labels("run")).toHaveLength(2);
     const out = renderToStaticMarkup(
       createElement(CoordinatorDagView, { runs: [], sessions: [session({})] }),
     );
-    expect(out).toContain("trust tier not recorded");
+    expect(out).toContain("Access not recorded");
     expect(out).not.toContain("Governed Sandbox");
   });
 

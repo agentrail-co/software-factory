@@ -15,6 +15,7 @@ import type {
   WorktreeDraftPrResult,
   WorktreeGateRunRequest,
   WorktreeGateRunResult,
+  WorktreePrView,
   WorktreePushRequest,
   WorktreePushResult,
   WorktreeStageRequest,
@@ -61,7 +62,8 @@ export type GitCall =
   | { op: "worktrees.commit"; request: WorktreeCommitRequest }
   | { op: "worktrees.gates"; request: WorktreeGateRunRequest }
   | { op: "worktrees.push"; request: WorktreePushRequest }
-  | { op: "worktrees.pr"; request: WorktreeDraftPrRequest };
+  | { op: "worktrees.pr"; request: WorktreeDraftPrRequest }
+  | { op: "worktrees.pr.find"; path: string };
 /** What the daemon answers to each of them, in `DaemonReply.value`. */
 export type GitAnswer = {
   "repos.list": RepoView[];
@@ -72,6 +74,7 @@ export type GitAnswer = {
   "worktrees.gates": WorktreeGateRunResult;
   "worktrees.push": WorktreePushResult;
   "worktrees.pr": WorktreeDraftPrResult;
+  "worktrees.pr.find": WorktreePrView;
 };
 
 /**

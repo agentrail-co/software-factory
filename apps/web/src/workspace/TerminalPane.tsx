@@ -38,6 +38,8 @@ export type TerminalPaneProps = {
   /** The pane with the keyboard: its terminal takes the focus. */
   active?: boolean;
   onChanged?: () => void;
+  /** Shows what changed in the session's folder. Absent where nothing can be read. */
+  onChanges?: () => void;
   /** Draws the terminal. The default needs no packages; see terminal-renderer.ts. */
   createRenderer?: CreateTerminalRenderer;
 };
@@ -49,6 +51,7 @@ export function TerminalPane({
   onMode,
   active = false,
   onChanged,
+  onChanges,
   createRenderer = domRenderer,
 }: TerminalPaneProps) {
   const { id, title } = session;
@@ -148,6 +151,11 @@ export function TerminalPane({
         </span>
         {stream === "reconnecting" && <span className="sf-muted">Reconnecting…</span>}
         <span className="ws-grow" />
+        {onChanges && (
+          <Button size="sm" variant="ghost" onClick={onChanges}>
+            Changes
+          </Button>
+        )}
         {shown && (
           <Button size="sm" variant="ghost" onClick={() => setFinding(!finding)}>
             Find

@@ -63,6 +63,7 @@ export type DaemonCall =
   | { op: "worktrees.gates"; request: WorktreeGateRunRequest }
   | { op: "worktrees.push"; request: WorktreePushRequest }
   | { op: "worktrees.pr"; request: WorktreeDraftPrRequest }
+  | { op: "worktrees.pr.find"; path: string }
   | { op: "worktrees.list"; repoRoot: string }
   | { op: "worktrees.status"; path: string }
   | { op: "worktrees.create"; request: WorktreeCreateRequest }
@@ -216,6 +217,11 @@ export function daemonRequest(
       return when(isPath(c.repoRoot), {
         method: "GET",
         path: `/worktrees?${new URLSearchParams({ repoRoot: String(c.repoRoot) })}`,
+      });
+    case "worktrees.pr.find":
+      return when(isPath(c.path), {
+        method: "GET",
+        path: `/worktrees/pr?${new URLSearchParams({ path: String(c.path) })}`,
       });
     case "worktrees.status":
       return when(isPath(c.path), {

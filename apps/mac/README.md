@@ -35,11 +35,13 @@ bun run --cwd apps/mac dev --hosted-url http://127.0.0.1:8787
 
 For an installed app, put the same arguments in the `connectionArgs` array in `settings.json` and restart. Use absolute paths.
 
-New repositories start with `directLocal: false`. The bridge defaults new sessions to `sandbox`. An OS-isolated local subscription session needs no Direct Local grant. Only choose **Allow Direct Local** for intentionally unsandboxed execution as your account. The warning applies per repository. The menu bar uses the daemon's reported trust tier. See [dogfooding](../../docs/dogfooding.md) for how subscription and API-key runs differ.
+**Create a worktree** makes a folder with its own branch. What an agent can access there is a separate choice next to **Start**. New repositories start with `directLocal: false`, which means **This folder only** (`sandbox`). The shipped daemon can't start that yet and says so. Choosing **Full access** asks once per repository, and agents then run as your account. The menu bar uses the daemon's reported trust tier. See [dogfooding](../../docs/dogfooding.md) for how subscription and API-key runs differ.
 
 ### Existing Solo history
 
 Solo uses the existing `state/factory.sqlite` before and after agents start. An explicit `--state-dir` overrides that directory in both cases. Once a local engine binds a store to a checkout, start a different project with both `--project-dir` and a separate `--state-dir`. If initialization fails, the app reports the error and reopens the same store without agents. You can still use the workspace. Check that the checkout has a commit and a valid `.factory/factory.yaml`, then choose **Restart Engine** from the tray.
+
+Open **Changes** on a worktree or in a session to review what changed, commit chosen files, push the branch and create a draft pull request. This works whatever access the agent has. Creating pull requests needs a signed-in GitHub CLI (`gh auth login`). An app opened from Finder asks your login shell for its `PATH`, so tools from Homebrew or npm are found.
 
 The workspace Git operations require a matching daemon with the repository, diff, stage, unstage, signed-off commit, gates, push and draft PR routes. If an older daemon survives an upgrade, finish its sessions and choose **Stop AgentRail and All Sessions…** before relaunching. A missing route or rejected sign-off must be resolved by updating the daemon. Do not retry a commit without its requested sign-off.
 

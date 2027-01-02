@@ -40,6 +40,20 @@ describe("readFactoryDir", () => {
     ]);
   });
 
+  it("leaves the workspace daemon's own file alone, at the top only", () => {
+    const root = factoryDir({
+      "factory.yaml": "kind: Factory\n",
+      // No document kind, and none of this reader's business even when it is broken
+      "worktree.yaml": "envCopy: [",
+      "gates/worktree.yaml": "kind: Gate\n",
+    });
+    const read = readFactoryDir(root);
+    expect(read.ok && read.value.map((d) => d.file)).toEqual([
+      ".factory/factory.yaml",
+      ".factory/gates/worktree.yaml",
+    ]);
+  });
+
   it("doesn't fail on a catalog file that isn't valid YAML", () => {
     const root = factoryDir({
       "factory.yaml": "kind: Factory\n",

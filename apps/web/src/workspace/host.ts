@@ -274,6 +274,7 @@ export function demoHost(now: () => number = Date.now): WorkspaceHost {
       case "worktrees.gates":
       case "worktrees.push":
       case "worktrees.pr":
+      case "worktrees.pr.find":
         return { ok: false, error: "The demo has no Git repository", status: 409 };
     }
   }

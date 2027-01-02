@@ -60,17 +60,17 @@ export type PopoverModel = {
 
 const MAX_ITEMS = 6;
 
-/** ADR-0030, section 3: the two modes are always named in full. */
+/** What a session may touch, in the words the workspace uses (ADR-0030, section 3). */
 export const MODE_LABEL: Record<DaemonSessionMode, string> = {
   sandbox: "Sandbox",
-  local_byos: "Direct Local",
+  local_byos: "Full access",
   ssh: "Remote SSH",
 };
 
 const TRUST_LABEL: Record<DaemonTrustTier, string> = {
   governed: "Governed Sandbox",
-  local_isolated_subscription: "Local Subscription (OS Sandbox)",
-  direct_local: "Direct Local",
+  local_isolated_subscription: "This folder only",
+  direct_local: "Full access",
   cloud_microvm: "Cloud microVM",
 };
 

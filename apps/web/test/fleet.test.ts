@@ -86,7 +86,7 @@ describe("AGENT_CATALOG and parallel fleet dispatch planner", () => {
     }
   });
 
-  it("validates 1..8 parallel variants, unique labels, branch slugs, and Direct Local warnings", () => {
+  it("validates 1..8 parallel variants, unique labels, branch slugs, and full access warnings", () => {
     const planRes = buildFleetDispatchPlan({
       prompt: "Add keyboard shortcuts to the workspace diff viewer",
       repo: "agentrail/software-factory",
@@ -104,8 +104,8 @@ describe("AGENT_CATALOG and parallel fleet dispatch planner", () => {
     expect(planRes.plan.variants).toHaveLength(3);
     expect(planRes.plan.hasDirectLocal).toBe(true);
     expect(planRes.plan.warnings[0]).toContain("Rule of Two is NOT enforced");
-    expect(planRes.plan.warnings[0]).toContain("isolates files, not privileges");
-    // Direct local variant contributes $0.00 estimated proxy spend
+    expect(planRes.plan.warnings[0]).toContain("a worktree doesn't limit that");
+    // A full access variant contributes $0.00 estimated proxy spend
     expect(planRes.plan.estimatedTotalUsd).toBe(1.55);
     const branches = planRes.plan.variants.map((v) => v.branch);
     expect(new Set(branches).size).toBe(3);

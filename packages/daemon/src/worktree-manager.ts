@@ -12,11 +12,14 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   statSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import {
   isBoundedText,
@@ -28,6 +31,7 @@ import {
   type WorktreeDraftPrResult,
   type WorktreeGitStatusView,
   type WorktreeHookConfig,
+  type WorktreePrView,
   type WorktreePushRequest,
   type WorktreePushResult,
   type WorktreeResourceView,
@@ -108,9 +112,13 @@ export interface WorktreeManager {
     options?: HookConsent & { /** Update from `origin` first. Default true. */ fetch?: boolean },
   ): Promise<DaemonResult<CreatedWorktree>>;
   getGitStatus(path: string): Promise<DaemonResult<WorktreeGitStatusView>>;
+  /** Against HEAD when `staged`; otherwise against the index, with new files in full. */
   diff(path: string, staged: boolean): Promise<DaemonResult<WorktreeDiffView>>;
   push(input: WorktreePushRequest): Promise<DaemonResult<WorktreePushResult>>;
+  /** Opens a draft, or answers with the branch's open pull request when it already has one. */
   draftPr(input: WorktreeDraftPrRequest): Promise<DaemonResult<WorktreeDraftPrResult>>;
+  /** Asks the forge, so call it when someone looks, not on every poll. */
+  findPr(path: string): Promise<DaemonResult<WorktreePrView>>;
   stageFiles(path: string, files: readonly string[]): Promise<DaemonResult<null>>;
   unstageFiles(path: string, files: readonly string[]): Promise<DaemonResult<null>>;
   /** Commits what is staged, or everything with `all`. */
@@ -141,7 +149,7 @@ function gitEnv(): NodeJS.ProcessEnv {
 function git(
   cwd: string,
   args: readonly string[],
-  options: { allowHooks?: boolean; timeoutMs?: number; stdin?: string } = {},
+  options: { allowHooks?: boolean; timeoutMs?: number; stdin?: string; indexFile?: string } = {},
 ): Promise<CommandOutcome> {
   // A repository can point core.hooksPath at files in its own tree.
   const hooks = options.allowHooks ? [] : ["-c", "core.hooksPath=/dev/null"];
@@ -149,7 +157,7 @@ function git(
     ["git", "-c", "core.fsmonitor=false", "-c", "submodule.recurse=false", ...hooks, ...args],
     {
       cwd,
-      env: gitEnv(),
+      env: options.indexFile ? { ...gitEnv(), GIT_INDEX_FILE: options.indexFile } : gitEnv(),
       timeoutMs: options.timeoutMs ?? GIT_TIMEOUT_MS,
       ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
     },
@@ -173,6 +181,48 @@ async function isWorktreeDirtySafe(path: string): Promise<boolean> {
 function problem(what: string, outcome: CommandOutcome): { ok: false; error: string } {
   const detail = outcome.timedOut ? "timed out" : outcome.stderr.trim() || outcome.stdout.trim();
   return fail(`${what}: ${detail.slice(0, 1_000) || `exit ${outcome.code}`}`);
+}
+
+/**
+ * Why a push was refused, in words that name what to do. What Git printed stays here: it can hold
+ * the remote's address, and an address can hold a password.
+ */
+function pushProblem(outcome: CommandOutcome, remote: string): { ok: false; error: string } {
+  const said = outcome.stderr;
+  const why = outcome.timedOut
+    ? "it took too long"
+    : /non-fast-forward|fetch first|stale info/i.test(said)
+      ? "the remote branch has commits this one doesn't. Pull them in first"
+      : /protected branch|GH006|GH013|hook declined/i.test(said)
+        ? "the remote's rules refused it"
+        : /Authentication failed|could not read (?:Username|Password)|terminal prompts disabled|Permission denied|403/i.test(
+              said,
+            )
+          ? `Git isn't signed in to ${remote}, or this account can't push there`
+          : /Could not resolve host|unable to access|Connection (?:refused|timed out|closed)/i.test(
+                said,
+              )
+            ? `${remote} can't be reached`
+            : "Git refused it. Push from a terminal to see why";
+  return fail(`could not push the branch: ${why}`);
+}
+
+/** The same for `gh`. */
+function ghProblem(what: string, outcome: CommandOutcome): { ok: false; error: string } {
+  const said = outcome.stderr;
+  const why = outcome.timedOut
+    ? "GitHub took too long to answer"
+    : outcome.code === undefined && /ENOENT/.test(said)
+      ? "the GitHub CLI (gh) isn't installed, or isn't on your PATH"
+      : // gh says this one with advice to run `gh auth login`, so it is read first
+        /none of the git remotes|no git remotes/i.test(said)
+        ? "this repository has no GitHub remote"
+        : /gh auth login|not logged in|HTTP 401/i.test(said)
+          ? "the GitHub CLI isn't signed in. Run `gh auth login`"
+          : /No commits between/i.test(said)
+            ? "this branch has no commits of its own yet"
+            : "GitHub refused it. Try `gh pr create` in a terminal to see why";
+  return fail(`${what}: ${why}`);
 }
 
 function realPath(path: string): string | undefined {
@@ -211,6 +261,8 @@ export function parseGitStatus(output: string): WorktreeGitStatusView {
   };
   for (const line of output.split("\n")) {
     if (line.startsWith("# branch.head ")) view.branch = line.slice("# branch.head ".length);
+    else if (line.startsWith("# branch.upstream "))
+      view.upstream = line.slice("# branch.upstream ".length);
     else if (line.startsWith("# branch.ab ")) {
       const counts = /\+(\d+) -(\d+)/.exec(line);
       view.ahead = Number(counts?.[1] ?? 0);
@@ -522,17 +574,62 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
     async diff(path, staged) {
       const head = await git(path, ["rev-parse", "--verify", "--quiet", "HEAD"]);
       const headSha = head.ok ? head.stdout.trim() : null;
-      const result = await git(path, [
+      const args = [
         "--no-optional-locks",
+        "-c",
+        "core.quotePath=false",
         "diff",
         "--no-ext-diff",
         "--no-textconv",
         "--no-color",
+        // The person's diff.noprefix and the like must not change what a reader has to parse
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
         "--ignore-submodules=dirty",
         ...(staged ? ["--cached", ...(headSha ? [headSha] : [])] : []),
         "--",
-      ]);
-      if (!result.ok) return problem("could not read diff", result);
+      ];
+      const run = async (): Promise<DaemonResult<CommandOutcome>> => {
+        const read = async (indexFile?: string): Promise<DaemonResult<CommandOutcome>> => {
+          const outcome = await git(path, args, indexFile ? { indexFile } : {});
+          return outcome.ok
+            ? { ok: true, value: outcome }
+            : problem("could not read diff", outcome);
+        };
+        if (staged) return read();
+        const others = await git(path, ["ls-files", "--others", "--exclude-standard", "-z"]);
+        if (!others.ok) return problem("could not list new files", others);
+        if (!others.stdout) return read();
+        // Git leaves new files out of a diff until its index names them. A copy of the index can
+        // name them without touching what the person, or an agent at work, has staged.
+        const index = await git(path, ["rev-parse", "--git-path", "index"]);
+        if (!index.ok) return problem("could not find the index", index);
+        const dir = mkdtempSync(join(tmpdir(), "sf-index-"));
+        try {
+          const indexFile = join(dir, "index");
+          const source = resolve(path, index.stdout.trim());
+          if (existsSync(source)) copyFileSync(source, indexFile);
+          const named = await git(
+            path,
+            [
+              "--literal-pathspecs",
+              "-c",
+              "advice.addEmbeddedRepo=false",
+              "add",
+              "--intent-to-add",
+              "--pathspec-from-file=-",
+              "--pathspec-file-nul",
+            ],
+            { indexFile, stdin: others.stdout },
+          );
+          return named.ok ? await read(indexFile) : problem("could not read the new files", named);
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      };
+      const outcome = await run();
+      if (!outcome.ok) return outcome;
+      const result = outcome.value;
       // exec.ts stops capturing after this many characters (including the last chunk).
       const captureLimit = 16 * 1024 * 1024;
       return {
@@ -549,12 +646,13 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
 
     async push({ path, remote = "origin", setUpstream = false }) {
       const topic = await topicBranch(path);
-      if (!topic) return fail("push requires a topic branch with a commit");
+      if (!topic)
+        return fail("could not push: main, master and a detached HEAD aren't pushed from here");
       if (
         !/^[a-zA-Z0-9_][a-zA-Z0-9._-]*$/.test(remote) ||
         !(await git(path, ["remote", "get-url", "--push", "--", remote])).ok
       )
-        return fail("unknown Git remote");
+        return fail(`could not push: this repository has no remote named ${remote}`);
       const ref = `refs/heads/${topic.branch}`;
       const result = await git(path, [
         "-c",
@@ -569,7 +667,7 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
         remote,
         `${ref}:${ref}`,
       ]);
-      if (!result.ok) return fail("could not push the branch");
+      if (!result.ok) return pushProblem(result, remote);
       const current = await topicBranch(path);
       if (current?.branch !== topic.branch || current.headSha !== topic.headSha)
         return fail("branch changed during push");
@@ -578,7 +676,8 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
 
     async draftPr({ path, title, body = "", baseRef }) {
       const topic = await topicBranch(path);
-      if (!topic) return fail("draft PR requires a topic branch with a commit");
+      if (!topic)
+        return fail("could not open a pull request: switch to a branch other than main first");
       const [upstream, originRef] = await Promise.all([
         git(path, ["rev-parse", "--verify", "--quiet", "@{u}"]),
         git(path, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${topic.branch}`]),
@@ -610,13 +709,64 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
           stdin: body,
         },
       );
+      if (!result.ok && /already exists/i.test(result.stderr)) {
+        const found = await manager.findPr(path);
+        if (found.ok && found.value.pr) {
+          const { number, url } = found.value.pr;
+          return { ok: true, value: { path, number, url, headSha: topic.headSha } };
+        }
+      }
+      if (!result.ok) return ghProblem("could not open a pull request", result);
       const url = result.stdout.trim();
       const number = Number(
         /^https:\/\/[^\s/@]+\/[^\s/]+\/[^\s/]+\/pull\/([1-9]\d*)$/.exec(url)?.[1],
       );
-      if (!result.ok || !Number.isSafeInteger(number))
-        return fail("could not confirm draft pull request");
+      if (!Number.isSafeInteger(number)) return fail("could not confirm draft pull request");
       return { ok: true, value: { path, number, url, headSha: topic.headSha } };
+    },
+
+    async findPr(path) {
+      const topic = await topicBranch(path);
+      if (!topic) return { ok: true, value: { path, pr: null } };
+      const result = await (options.runGh ?? runCommand)(
+        [
+          "gh",
+          "pr",
+          "list",
+          "--head",
+          topic.branch,
+          "--state",
+          "open",
+          "--json",
+          "number,url,state,isCrossRepository,headRefOid",
+        ],
+        {
+          cwd: path,
+          env: { ...gitEnv(), GH_PROMPT_DISABLED: "1" },
+          timeoutMs: FETCH_TIMEOUT_MS,
+          stdin: "",
+        },
+      );
+      if (!result.ok) return ghProblem("could not look for a pull request", result);
+      let rows: unknown;
+      try {
+        rows = JSON.parse(result.stdout);
+      } catch {
+        return fail("could not look for a pull request: gh answered with something unexpected");
+      }
+      for (const row of Array.isArray(rows) ? rows : []) {
+        const { number, url, state, isCrossRepository, headRefOid } = row ?? {};
+        // Someone's fork can have a branch of the same name
+        if (isCrossRepository && headRefOid !== topic.headSha) continue;
+        if (
+          Number.isSafeInteger(number) &&
+          typeof url === "string" &&
+          url.startsWith("https://") &&
+          typeof state === "string"
+        )
+          return { ok: true, value: { path, pr: { number, url, state } } };
+      }
+      return { ok: true, value: { path, pr: null } };
     },
 
     async stageFiles(path, files) {

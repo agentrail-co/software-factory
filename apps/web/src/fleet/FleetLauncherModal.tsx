@@ -25,7 +25,7 @@ export type FleetLauncherModalProps = {
   defaultRepo?: string;
   defaultBaseBranch?: string;
   defaultPrompt?: string;
-  /** Whether Direct Local BYOS is allowed by repo/workspace policy. */
+  /** Whether full access is allowed by repo/workspace policy. */
   allowDirectLocal?: boolean;
   onLaunch: (plan: FleetDispatchPlan) => void | Promise<void>;
   contained?: boolean;
@@ -146,7 +146,7 @@ export function FleetLauncherModal({
         open={open}
         onOpenChange={onOpenChange}
         title="Launch Parallel Agent Fleet"
-        description="Dispatch one task across 1–8 isolated Git worktrees to compare approaches side by side."
+        description="Dispatch one task across 1–8 separate Git worktrees to compare approaches side by side."
         size="lg"
         contained={contained}
         footer={
@@ -155,7 +155,7 @@ export function FleetLauncherModal({
               <span className="sf-muted">Estimated spend:</span>{" "}
               <strong className="sf-mono">{totalCostLabel}</strong>
               <Badge tone={executionMode === "sandbox" ? "info" : "warning"}>
-                {executionMode === "sandbox" ? "Governed Sandbox" : "Direct Local"}
+                {executionMode === "sandbox" ? "Governed Sandbox" : "Full access"}
               </Badge>
             </div>
             <div className="sf-fleet-modal__footer-actions">
@@ -204,22 +204,22 @@ export function FleetLauncherModal({
           <div className="sf-fleet-modal__mode-box">
             <div className="sf-fleet-modal__mode-head">
               <div>
-                <h4 className="sf-fleet-modal__h">Execution mode</h4>
+                <h4 className="sf-fleet-modal__h">What agents can access</h4>
                 <p className="sf-muted sf-fleet-modal__sub">
-                  Choose whether agents run inside isolated verification sandboxes or host worktrees
-                  using your local CLI logins.
+                  Each agent gets a worktree of its own either way. This decides what it can reach
+                  from there.
                 </p>
               </div>
               <SegmentedControl<FleetExecutionMode>
                 size="sm"
-                aria-label="Fleet execution mode"
+                aria-label="What agents can access"
                 value={executionMode}
                 onChange={setExecutionMode}
                 options={[
                   { value: "sandbox", label: "Governed Sandbox" },
                   {
                     value: "local_byos",
-                    label: "Direct Local (BYOS)",
+                    label: "Full access",
                     disabled: !allowDirectLocal,
                   },
                 ]}
@@ -238,8 +238,8 @@ export function FleetLauncherModal({
               <div className="sf-fleet-modal__notice sf-fleet-modal__notice--byos" role="alert">
                 <Badge tone="warning">Rule of Two NOT enforced</Badge>
                 <span>
-                  Direct Local runs your own CLI under your host account login. A worktree isolates
-                  files, not privileges — never treat Direct Local as sandboxed.
+                  Your own CLI runs as you, with all your files, logins and network. A worktree
+                  keeps the agents' files apart; it doesn't limit what they can reach.
                 </span>
               </div>
             )}

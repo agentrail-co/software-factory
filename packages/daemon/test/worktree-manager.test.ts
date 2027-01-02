@@ -294,6 +294,7 @@ describe("worktree manager", () => {
     const status = async () => value(await manager.getGitStatus(path));
     expect(await status()).toEqual({
       branch: "work",
+      upstream: "main",
       ahead: 0,
       behind: 0,
       staged: 0,
@@ -337,6 +338,7 @@ describe("worktree manager", () => {
     ].join("\n");
     expect(parseGitStatus(output)).toEqual({
       branch: "feat/x",
+      upstream: "origin/feat/x",
       ahead: 2,
       behind: 13,
       staged: 2,

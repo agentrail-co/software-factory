@@ -490,7 +490,12 @@ export function createPtyManager(options: PtyManagerOptions): PtyManager {
     create(input) {
       if (closed) return fail("the daemon is shutting down");
       const spawner = spawners[input.mode];
-      if (!spawner) return fail(`this daemon can't start ${input.mode} sessions`);
+      if (!spawner)
+        return fail(
+          input.mode === "sandbox"
+            ? "limiting an agent to one folder isn't available in this version yet"
+            : `this daemon can't start ${input.mode} sessions`,
+        );
       if (
         input.mode === "local_byos" &&
         spawner.trustTier &&

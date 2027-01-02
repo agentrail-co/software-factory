@@ -170,6 +170,11 @@ describe("pty manager", () => {
       ok: false,
       error: `this daemon can't start ${mode} sessions`,
     });
+    // People read this one: the apps offer it as "This folder only"
+    expect(manager.create({ ...base, mode: "sandbox" })).toEqual({
+      ok: false,
+      error: "limiting an agent to one folder isn't available in this version yet",
+    });
     expect(spawner.processes).toHaveLength(0);
   });
 

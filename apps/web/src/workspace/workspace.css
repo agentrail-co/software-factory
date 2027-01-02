@@ -90,7 +90,7 @@
   outline-offset: 1px;
 }
 
-/* Direct Local must never look like the sandbox: solid and warm against quiet and cool */
+/* Full access must never look like limited access: solid and warm against quiet and cool */
 .ws-mode {
   flex: none;
   padding: 1px 6px;
@@ -135,10 +135,16 @@
 .ws-side__head,
 .ws-repo__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   min-height: 32px;
+}
+:is(.ws-side__head, .ws-repo__head) button {
+  flex: none;
+  padding-inline: 2px;
+  font-size: 12px;
 }
 .ws-side__head h2 {
   font-size: 14px;
@@ -154,11 +160,6 @@
   font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.ws-repo__note {
-  margin: 2px 0 8px;
-  color: var(--sf-muted);
-  line-height: 1.4;
 }
 .ws-repo ul {
   display: grid;
@@ -187,6 +188,36 @@
   gap: 4px 8px;
 }
 .ws-tree__facts {
+  color: var(--sf-muted);
+  font-size: 12px;
+}
+.ws-tree__changes {
+  margin-left: auto;
+  font-size: 12px;
+}
+/* Where it works is the card; these are who works there and what they can reach */
+.ws-start {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(110px, 100%), 1fr));
+  gap: 6px 8px;
+  margin-top: 4px;
+}
+.ws-start > label {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  color: var(--sf-muted);
+  font-size: 12px;
+}
+.ws-start select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  color: var(--sf-ink);
+}
+.ws-start > :is(p, div) {
+  grid-column: 1 / -1;
+  margin: 0;
   color: var(--sf-muted);
   font-size: 12px;
 }
@@ -261,7 +292,7 @@
   font-size: 12px;
 }
 .ws-form,
-.ws-form label {
+.ws-form > label {
   display: grid;
   gap: 6px;
   font-size: 13px;
@@ -269,7 +300,21 @@
 .ws-form {
   gap: 14px;
 }
-.ws-form input,
+.ws-form > label > :is(input, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+.ws-form textarea {
+  padding: 8px;
+  border: 1px solid var(--sf-border-strong);
+  border-radius: var(--sf-radius-sm);
+  background: var(--sf-surface);
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+.ws-form input:not([type="checkbox"]),
 .ws-find input {
   height: 32px;
   padding: 0 8px;
@@ -780,4 +825,71 @@ button.ws-line__no:hover {
     border-right: 0;
     border-bottom: 1px solid var(--sf-border);
   }
+}
+
+/* ---- a worktree's changes ---- */
+
+.ws-changes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  font-size: 13px;
+}
+.ws-changes p {
+  margin: 0;
+}
+.ws-changes__note {
+  color: var(--sf-muted);
+  font-size: 12px;
+}
+.ws-changes__done {
+  color: var(--sf-pass-fg);
+}
+.ws-changes__files {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ws-changes__file {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ws-changes__file .ws-item {
+  min-width: 0;
+}
+.ws-changes__kind {
+  flex: none;
+  width: 1.2em;
+  font-family: var(--sf-mono);
+  font-size: 12px;
+  text-align: center;
+}
+.ws-changes__kind[data-kind="added"] {
+  color: var(--sf-pass-fg);
+}
+.ws-changes__kind:is([data-kind="deleted"], [data-kind="conflicted"]) {
+  color: var(--sf-fail-fg);
+}
+.ws-changes__count {
+  flex: none;
+  color: var(--sf-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ws-changes__files .ws-diff {
+  max-height: 50vh;
+  overflow: auto;
+}
+.ws-changes__step {
+  padding-top: 12px;
+  border-top: 1px solid var(--sf-border);
+}
+.ws-changes__do {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
 }

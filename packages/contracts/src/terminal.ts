@@ -143,6 +143,11 @@ export type WorktreeDraftPrRequest = {
   baseRef?: string;
 };
 export type WorktreeDraftPrResult = { path: string; number: number; url: string; headSha: GitSha };
+/** The open pull request of the checkout's branch, as the forge knows it. */
+export type WorktreePrView = {
+  path: string;
+  pr: { number: number; url: string; state: string } | null;
+};
 export type WorktreeGateRunRequest = { path: string; gates?: string[] };
 export type WorktreeGateRunResult = { path: string; headSha: GitSha; gates: GateRow[] };
 
@@ -176,6 +181,15 @@ export type WorktreeCreateRequest = {
   copyCaches?: boolean;
 };
 
+/**
+ * What a new worktree needs, kept beside the factory's configuration. The workspace daemon reads
+ * it. It is not a factory document, so whatever reads those leaves it out.
+ */
+export const WORKTREE_CONFIG_FILE = "worktree.yaml";
+/** `rel` is relative to `.factory/`. Case differs on a disk that ignores it. */
+export const isWorktreeConfigFile = (rel: string): boolean =>
+  rel.toLowerCase() === WORKTREE_CONFIG_FILE;
+
 export type WorktreeHookConfig = {
   postCreate?: string[];
   preRemove?: string[];
@@ -185,6 +199,8 @@ export type WorktreeHookConfig = {
 
 export type WorktreeGitStatusView = {
   branch: string;
+  /** Absent until the branch has been pushed with one. */
+  upstream?: string;
   ahead: number;
   behind: number;
   staged: number;

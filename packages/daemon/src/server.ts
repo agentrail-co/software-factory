@@ -405,6 +405,12 @@ export function createDaemonServer(options: DaemonServerOptions): DaemonServer {
         };
       if (!["stage", "unstage", "commit", "gates", "push", "pr"].includes(id)) return;
       return {
+        ...(id === "pr" && {
+          GET: async () => {
+            const { path } = await worktreeAt(searchParams.get("path"));
+            return unwrap(await worktrees.findPr(path));
+          },
+        }),
         POST: async () => {
           const raw = await readJson(req);
           const name = (v: unknown): v is string =>

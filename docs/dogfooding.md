@@ -11,9 +11,9 @@ bun packages/cli/src/bin.ts up --agents --local
 bun run --cwd apps/mac dev --project-dir "$PWD"
 ```
 
-Open the workspace and select a sandboxed local session. Confirm the daemon reports `local_isolated_subscription` before using subscription credentials. No model API key or GitHub App is needed for that session. If the build lacks this tier, stop the subscription check. The `--local` flag alone only establishes which checkout is used and does not prove the execution tier. **Direct Local** runs unsandboxed with your account's access and requires an explicit repository grant.
+Open the workspace, choose a worktree, and start an agent with **This folder only** access. Confirm the daemon reports `local_isolated_subscription` before using subscription credentials. No model API key or GitHub App is needed for that session. If the build lacks this tier, stop the subscription check. The `--local` flag alone only establishes which checkout is used and does not prove the execution tier. **Full access** (Direct Local) runs unsandboxed with your account's access and requires an explicit repository grant.
 
-Complete a small edit in a worktree, inspect the diff, stage only the intended files, run the project's gates and commit with sign-off (`git commit -s`). Check the resulting commit and the terminal's exit. A local edit does not count toward the issue-to-merge target. If separately authorized to publish it, review the pull request and merge the approved head with `gh pr merge <number> --merge` after required checks pass.
+Complete a small edit in a worktree and open **Changes**. Inspect the diff, tick only the intended files, commit with a Signed-off-by line, push the branch and create the draft pull request. Run the project's gates from a terminal with `factory gate run`. Check the resulting commit and the terminal's exit. A local edit does not count toward the issue-to-merge target. If separately authorized to publish it, review the pull request and merge the approved head with `gh pr merge <number> --merge` after required checks pass.
 
 **Governed mode** uses a model API key through the model proxy, a sandbox, verification gates and human approval. The rest of this runbook describes its GitHub issue-to-merge workflow.
 

@@ -33,7 +33,10 @@ export type SidebarProps = {
   /** Absent in a plain browser: no worktrees, sessions or local repositories. */
   local?: {
     onAddRepo: () => void;
-    onAllowDirectLocal: (root: string) => void;
+    /** Asks the person, in the desktop app's own dialog. */
+    onAllowFullAccess: (root: string) => Promise<Outcome>;
+    /** Absent where there is no Git repository to read, as in the demo. */
+    onOpenChanges?: (worktreePath: string) => void;
     onCreateWorktree: (input: {
       repoRoot: string;
       branch: string;
@@ -79,23 +82,10 @@ export function WorktreeSidebar({ groups, local, onOpenRun, selected }: SidebarP
             <h3 title={group.root ?? group.name}>{group.name}</h3>
             {local && group.root && (
               <Button size="sm" variant="ghost" onClick={() => setAdding(group)}>
-                + New Worktree
+                Create a worktree
               </Button>
             )}
           </header>
-          {local && group.root && !group.directLocal && (
-            <p className="ws-repo__note">
-              Sessions start isolated here, if this computer offers that. Terminals without a
-              sandbox run as you and are off.{" "}
-              <button
-                type="button"
-                className="ws-link"
-                onClick={() => local.onAllowDirectLocal(group.root as string)}
-              >
-                Allow Direct Local…
-              </button>
-            </p>
-          )}
           <ul>
             {group.worktrees.map((row) => (
               <WorktreeItem
@@ -126,7 +116,19 @@ export function WorktreeSidebar({ groups, local, onOpenRun, selected }: SidebarP
   );
 }
 
-/** How far what runs here can be trusted, as recorded. */
+/** What an agent may touch. Where it works is the worktree it is started in, a separate choice. */
+const ACCESS = {
+  sandbox: {
+    label: "This folder only",
+    note: "Can't read your other files or commit.",
+  },
+  local_byos: {
+    label: "Full access",
+    note: "Runs as you, with all your files and logins.",
+  },
+} as const;
+
+/** What the sessions here may touch, as recorded. */
 function TrustBadge({ of }: { of: NonNullable<WorktreeRow["trust"]> }) {
   const { label, detail } = sessionTrust(of);
   return (
@@ -147,6 +149,9 @@ function WorktreeItem({
   group: RepoGroup;
 } & Pick<SidebarProps, "local" | "onOpenRun" | "selected">) {
   const [profile, setProfile] = useState<LaunchProfile>("shell");
+  const [chosen, setChosen] = useState<RepoGroup["launch"]>();
+  const access =
+    chosen === "local_byos" && !group.directLocal ? "sandbox" : (chosen ?? group.launch);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const { worktree, status } = row;
@@ -157,6 +162,16 @@ function WorktreeItem({
     const result = await work;
     setBusy(false);
     setProblem(result.ok ? "" : result.error);
+  };
+  const choose = (next: RepoGroup["launch"]) => {
+    setChosen(next);
+    if (next === "sandbox" || group.directLocal || !local) return;
+    void act(
+      local.onAllowFullAccess(group.root as string).then((result) => {
+        if (!result.ok) setChosen(undefined);
+        return result;
+      }),
+    );
   };
   const pr = status?.pr;
   const href = pr && safeHref(pr.url);
@@ -178,6 +193,16 @@ function WorktreeItem({
           </span>
         )}
         {row.trust && <TrustBadge of={row.trust} />}
+        {local?.onOpenChanges && (
+          <button
+            type="button"
+            className="ws-link ws-tree__changes"
+            aria-label={`Changes in ${row.name}`}
+            onClick={() => local.onOpenChanges?.(worktree.path)}
+          >
+            {row.changes > 0 ? `Changes (${row.changes})` : "Changes"}
+          </button>
+        )}
       </div>
       <div className="ws-tree__facts">
         {status && row.changes > 0 && (
@@ -226,52 +251,74 @@ function WorktreeItem({
         </Fragment>
       ))}
       {local && group.root && (
-        <div className="ws-tree__actions">
-          <select
-            aria-label={`Program to start in ${row.name}`}
-            value={profile}
-            onChange={(e) => setProfile(e.target.value as LaunchProfile)}
-          >
-            {PROFILES.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
-            ))}
-          </select>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy}
-            title={
-              group.launch === "sandbox"
-                ? TRUST_TEXT.local_isolated_subscription.detail
-                : MODE_TEXT.local_byos.detail
-            }
-            onClick={() =>
-              void act(
-                local.onLaunch({
-                  repoRoot: group.root as string,
-                  worktreePath: worktree.path,
-                  profile,
-                  mode: group.launch,
-                  title: PROFILES.find((p) => p.id === profile)?.label ?? profile,
-                }),
-              )
-            }
-          >
-            {group.launch === "sandbox" ? "Start isolated" : "Start"}
-          </Button>
-          {!worktree.main && (
+        <div className="ws-start">
+          <label>
+            Agent
+            <select
+              aria-label={`Agent to start in ${row.name}`}
+              value={profile}
+              onChange={(e) => setProfile(e.target.value as LaunchProfile)}
+            >
+              {PROFILES.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Access
+            <select
+              aria-label={`Access in ${row.name}`}
+              title={
+                access === "sandbox"
+                  ? TRUST_TEXT.local_isolated_subscription.detail
+                  : MODE_TEXT.local_byos.detail
+              }
+              disabled={busy}
+              value={access}
+              onChange={(e) => choose(e.target.value as RepoGroup["launch"])}
+            >
+              {(["sandbox", "local_byos"] as const).map((mode) => (
+                <option key={mode} value={mode}>
+                  {ACCESS[mode].label}
+                  {mode === "local_byos" && !group.directLocal && "…"}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p>{ACCESS[access].note}</p>
+          <div className="ws-tree__actions">
             <Button
               size="sm"
-              variant="ghost"
-              disabled={busy || row.keep !== undefined}
-              title={row.keep ?? "Removes the folder. The branch and its commits stay."}
-              onClick={() => void act(local.onRemoveWorktree(worktree.path))}
+              variant="secondary"
+              disabled={busy}
+              onClick={() =>
+                void act(
+                  local.onLaunch({
+                    repoRoot: group.root as string,
+                    worktreePath: worktree.path,
+                    profile,
+                    mode: access,
+                    title: PROFILES.find((p) => p.id === profile)?.label ?? profile,
+                  }),
+                )
+              }
             >
-              Prune
+              Start
             </Button>
-          )}
+            {!worktree.main && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy || row.keep !== undefined}
+                title={row.keep ?? "Removes the folder. The branch and its commits stay."}
+                onClick={() => void act(local.onRemoveWorktree(worktree.path))}
+              >
+                Remove worktree
+              </Button>
+            )}
+          </div>
         </div>
       )}
       {problem && (
@@ -353,8 +400,8 @@ function NewWorktreeDialog({
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      title="New worktree"
-      description={`A separate folder of ${group.name} with its own branch. It keeps files apart; it is not a sandbox.`}
+      title="Create a worktree"
+      description={`A separate folder of ${group.name} with its own branch. What an agent can access is a separate choice, made when you start it.`}
       size="sm"
       footer={
         <>

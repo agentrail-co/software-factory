@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { isWorktreeConfigFile } from "@agentrail/contracts";
 import { RESOURCE_CATALOG_DIR } from "@agentrail/workflow";
 import type { Problem } from "./problems.ts";
 import { isRecordKind, KINDS, type Kind, type RecordKind } from "./seams.ts";
@@ -163,7 +164,8 @@ export function loadWorkspace(root: string): Workspace {
     const rel = toPosix(relative(root, abs));
     const display = `${rootDisplay}/${rel}`;
     const isYaml = /\.ya?ml$/i.test(rel);
-    if (!isYaml) {
+    // The workspace daemon reads and checks its own file
+    if (!isYaml || isWorktreeConfigFile(rel)) {
       otherFiles.add(rel);
       continue;
     }

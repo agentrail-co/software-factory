@@ -44,6 +44,11 @@ describe("daemonRequest", () => {
   });
 
   it("encodes paths and refuses ids that would change the route", () => {
+    expect(daemonRequest({ op: "worktrees.pr.find", path: "/a b&x" })).toEqual({
+      method: "GET",
+      path: "/worktrees/pr?path=%2Fa+b%26x",
+    });
+    expect(daemonRequest({ op: "worktrees.pr.find" })).toBeUndefined();
     expect(daemonRequest({ op: "worktrees.list", repoRoot: "/a b&path=/c" })?.path).toBe(
       "/worktrees?repoRoot=%2Fa+b%26path%3D%2Fc",
     );

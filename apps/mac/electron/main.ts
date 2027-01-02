@@ -99,6 +99,7 @@ import {
   watchInbox,
 } from "../src/index.ts";
 import { recentWorktrees, registerRepository } from "../src/repositories.ts";
+import { commandPath } from "../src/shell-path.ts";
 import { replaceableEngine } from "../src/supervisor.ts";
 import { desktopWindows, displays, guardPages, signInHidden } from "./desktop-windows.ts";
 import { prepareInstall } from "./install-update.ts";
@@ -258,6 +259,10 @@ function locateFactory(): { command: string[]; webDir?: string } {
 }
 const factory = locateFactory();
 
+// Opened from Finder or the Dock, the app has none of the PATH a terminal has, and the background
+// processes could not find git, gh, codex or claude.
+const shellPath = commandPath(process.env, homedir());
+
 const childEnv = () => {
   const {
     AGENTRAIL_DEMO: _d,
@@ -265,7 +270,7 @@ const childEnv = () => {
     ELECTRON_RUN_AS_NODE: _e,
     ...env
   } = process.env;
-  return env;
+  return shellPath ? { ...env, PATH: shellPath } : env;
 };
 
 // The daemon works only in repositories listed here, and reads the file on every request.
@@ -1048,21 +1053,21 @@ async function allowDirectLocal(root: unknown): Promise<BridgeResult> {
   if (repo.directLocal) return { ok: true, value: undefined };
   const { response } = await dialog.showMessageBox({
     type: "warning",
-    message: `Allow Direct Local in ${repo.root}?`,
+    message: `Give agents full access when they start in ${repo.root}?`,
     detail:
-      "Agents and commands started in Direct Local run on this computer as you. They can read every file and login your account can, and use the network. A worktree separates files; it is not a sandbox.",
-    buttons: ["Cancel", "Allow Direct Local"],
+      "With full access, agents and commands run on this computer as you. They can read every file and login your account can, and use the network. Working in a separate worktree doesn't limit that.",
+    buttons: ["Cancel", "Allow full access"],
     defaultId: 0,
     cancelId: 0,
   });
-  if (response !== 1) return { ok: false, error: "Direct Local was not allowed" };
+  if (response !== 1) return { ok: false, error: "Full access was not allowed" };
   if (
     !writeJson(
       "repos.json",
       repos().map((r) => (r.root === repo.root ? { ...r, directLocal: true } : r)),
     )
   )
-    return { ok: false, error: "Could not save Direct Local consent" };
+    return { ok: false, error: "Could not save the full access choice" };
   return { ok: true, value: undefined };
 }
 

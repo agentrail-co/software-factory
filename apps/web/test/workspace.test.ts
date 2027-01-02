@@ -410,7 +410,8 @@ describe("worktrees and runs by repository", () => {
   it("renders the sidebar, with the modes named in full", () => {
     const local = {
       onAddRepo() {},
-      onAllowDirectLocal() {},
+      onAllowFullAccess: async () => ({ ok: true as const }),
+      onOpenChanges() {},
       onCreateWorktree: async () => ({ ok: true as const }),
       onRemoveWorktree: async () => ({ ok: true as const }),
       onLaunch: async () => ({ ok: true as const }),
@@ -421,13 +422,17 @@ describe("worktrees and runs by repository", () => {
     );
     for (const text of [
       "Governed Sandbox",
-      "Direct Local",
-      "+ New Worktree",
+      "Full access",
+      "This folder only",
+      "Create a worktree",
+      "Changes (4)",
       "1 staged · 2 unstaged · 1 new",
       "1 of 3 checks failing",
-      "Prune",
+      "Remove worktree",
     ])
       expect(html).toContain(text);
+    // Where an agent works and what it may touch are two controls
+    expect(html).not.toMatch(/Start isolated|Direct Local/);
 
     const browser = renderToStaticMarkup(
       createElement(WorktreeSidebar, { groups: [], onOpenRun() {} }),
@@ -1265,7 +1270,7 @@ describe("launching a fleet from the workspace", () => {
     );
   });
 
-  it("starts Direct Local agents in worktrees of their own, and never as governed runs", async () => {
+  it("starts full access agents in worktrees of their own, and never as governed runs", async () => {
     const { client, asked } = factory();
     const host = demoHost();
     const local = { mode: "local_byos" as const };
@@ -1295,10 +1300,10 @@ describe("launching a fleet from the workspace", () => {
     expect(await launch(plan([variant(0)], "/src/billing"))).toContain("owner/name");
     expect(await launch(plan([variant(0), local]))).toContain("desktop app");
     expect(await launch(plan([local], "acme/other"), demoHost())).toContain("Add acme/other");
-    expect(await launch(plan([{ ...local, harness: "pi" }]), demoHost())).toContain("Direct Local");
+    expect(await launch(plan([{ ...local, harness: "pi" }]), demoHost())).toContain("full access");
     const closed = demoHost();
     closed.repos.list = async () => [{ root: "/src/billing", directLocal: false }];
-    expect(await launch(plan([local]), closed)).toContain("Allow Direct Local");
+    expect(await launch(plan([local]), closed)).toContain("Allow full access");
     expect(asked).toEqual([]);
   });
 });

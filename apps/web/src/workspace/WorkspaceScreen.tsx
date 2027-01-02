@@ -61,6 +61,7 @@ import {
   type SkillEntry,
   SkillsHooksStudio,
 } from "../vault/index.ts";
+import { ChangesPane } from "./ChangesPane.tsx";
 import { CodeDiffPane, ComparePane } from "./CodeDiffPane.tsx";
 import {
   type AgentrailDesktop,
@@ -204,6 +205,7 @@ function Workspace({
   const [sideOpen, setSideOpen] = useState(true);
   const [file, setFile] = useState<{ runId: string; path: string }>();
   const [tool, setTool] = useState<Tool>();
+  const [changesIn, setChangesIn] = useState<string>();
   const [launching, setLaunching] = useState(false);
   const [vaultAsks, setVaultAsks] = useState(0);
 
@@ -344,15 +346,25 @@ function Workspace({
   };
   const openRun = (id: string, title?: string) =>
     open(chatTab(runs.data?.find((r) => r.id === id) ?? { id, title: title ?? id }));
+  // The demo's worktrees are made up, with no Git repository behind them
+  const showChanges =
+    host?.kind === "desktop"
+      ? (path: string) => {
+          setChangesIn(path);
+          setTool("changes");
+        }
+      : undefined;
   const local = host && {
+    ...(showChanges ? { onOpenChanges: showChanges } : {}),
     onAddRepo: async () => {
       const result = await host.repos.add();
       if (!result.ok) toast.error("No repository was added", { description: result.error });
       reloadWorktrees();
     },
-    onAllowDirectLocal: async (root: string) => {
-      await host.repos.allowDirectLocal(root);
+    onAllowFullAccess: async (root: string) => {
+      const result = await host.repos.allowDirectLocal(root);
       reloadWorktrees();
+      return result;
     },
     onCreateWorktree: async (request: { repoRoot: string; branch: string; baseRef?: string }) => {
       const result = await createWorktree(host, request);
@@ -417,6 +429,7 @@ function Workspace({
             onMode={(mode) => setLayout((l) => setMode(l, tab.id, mode))}
             active={pane.id === layout.activePaneId}
             onChanged={reloadSessions}
+            {...(showChanges ? { onChanges: () => showChanges(session.worktreePath) } : {})}
           />
         );
       return (
@@ -495,8 +508,26 @@ function Workspace({
   );
 
   const close = () => setTool(undefined);
+  const changesSessions = sessions.filter((s) => s.worktreePath === changesIn);
   const docked =
-    tool === "preview" ? (
+    tool === "changes" && host && changesIn ? (
+      <ToolPane title="Changes" onClose={close}>
+        <ChangesPane
+          key={changesIn}
+          host={host}
+          path={changesIn}
+          activity={JSON.stringify([
+            data.statuses.get(changesIn),
+            changesSessions.map((s) => s.status),
+          ])}
+          working={
+            changesSessions.find((s) => s.harness && ["starting", "running"].includes(s.status))
+              ?.title
+          }
+          onChanged={reloadWorktrees}
+        />
+      </ToolPane>
+    ) : tool === "preview" ? (
       <PreviewTool
         client={client}
         {...(shownRun ? { run: shownRun } : {})}
@@ -869,7 +900,7 @@ function RunChat({ run, onDiff }: { run: RunDetail; onDiff: () => void }) {
 
 // ---- tools beside the panes -------------------------------------------------------------
 
-type Tool = "preview" | "fleet" | "vault" | "studio";
+type Tool = "changes" | "preview" | "fleet" | "vault" | "studio";
 
 const TOOLS: readonly { id: Tool; label: string; title: string }[] = [
   { id: "preview", label: "Preview", title: "Preview an app and comment on it in Design Mode" },
@@ -1233,7 +1264,7 @@ function localRepo(repos: readonly RepoView[], named: string): RepoView | undefi
 export type FleetLaunch = { started: string[]; problems: string[]; note: string };
 
 /**
- * Starts each of a fleet's agents: a governed run through the factory, or a Direct Local session
+ * Starts each of a fleet's agents: a governed run through the factory, or a full access session
  * in a worktree of its own. When some started, what failed comes back beside them, so that nobody
  * launches the first ones twice. When none did, it throws.
  */
@@ -1249,11 +1280,11 @@ export async function launchFleet(input: {
     throw new Error("A Governed Sandbox run needs the repository as owner/name.");
   const repo = local.length > 0 && host && localRepo(await host.repos.list(), plan.repo);
   if (local.length > 0) {
-    if (!host) throw new Error("Direct Local agents start from the desktop app only.");
+    if (!host) throw new Error("Agents with full access start from the desktop app only.");
     if (!repo) throw new Error(`Add ${plan.repo} to the workspace first, or name its folder.`);
-    if (!repo.directLocal) throw new Error(`Allow Direct Local for ${repo.root} first.`);
+    if (!repo.directLocal) throw new Error(`Allow full access for ${repo.root} first.`);
     const none = local.find((v) => !PROFILE_OF[v.harness]);
-    if (none) throw new Error(`${none.label} can't run Direct Local from here.`);
+    if (none) throw new Error(`${none.label} can't run with full access from here.`);
   }
 
   const summary = (plan.prompt.split("\n").find((l) => l.trim()) ?? "Task").trim().slice(0, 120);
