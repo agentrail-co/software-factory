@@ -35,6 +35,10 @@ export function privateState<T>(path: string, initial: () => T) {
         const parent = openSync(dirname(path), "r");
         try {
           fsyncSync(parent);
+        } catch (error) {
+          // Windows refuses to sync a directory (EPERM). The file was synced and is in place.
+          if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM")
+            throw error;
         } finally {
           closeSync(parent);
         }
