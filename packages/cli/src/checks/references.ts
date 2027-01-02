@@ -255,6 +255,69 @@ function checkProtectedPathsFiles(
   }
 }
 
+/** The inline globs one gate definition lists: a plain list, or an overlay's `{ add }` edit. */
+function inlineGlobs(paths: unknown, at: Array<string | number>) {
+  const out: Array<{ glob: string; path: Array<string | number> }> = [];
+  const list = Array.isArray(paths)
+    ? paths
+    : isRec(paths) && Array.isArray(paths.add)
+      ? paths.add
+      : [];
+  const base = Array.isArray(paths) ? at : [...at, "add"];
+  for (const [i, glob] of list.entries())
+    if (typeof glob === "string" && !hasTemplate(glob)) out.push({ glob, path: [...base, i] });
+  return out;
+}
+
+/**
+ * A `builtin.protected_paths` gate's inline `paths`, checked with the matcher the gate uses:
+ * a glob it can't read makes it error on every run (#489). Only the globs this file writes are
+ * checked, so an overlay that inherits `paths` from its base isn't reported again; its `kind`
+ * may still come from the base. Needs no other file, so single-file validation runs it too.
+ */
+function checkInlineProtectedGlobs(
+  entry: DocEntry,
+  kind: Kind,
+  effective: Effective | undefined,
+  r: Reporter,
+): void {
+  if (!isRec(entry.data) || !isRec(entry.data.spec)) return;
+  const gates: Array<{ gate: Rec; kind: unknown; path: Array<string | number> }> = [];
+  if (kind === "Gate")
+    gates.push({ gate: entry.data.spec, kind: entry.data.spec.kind, path: ["spec", "paths"] });
+  if (kind === "WorkflowTemplate" && isRec(entry.data.spec.gates)) {
+    const merged =
+      effective !== undefined && isRec(effective.spec.gates) ? effective.spec.gates : {};
+    for (const [name, gate] of Object.entries(entry.data.spec.gates)) {
+      if (!isRec(gate)) continue;
+      const base = merged[name];
+      gates.push({
+        gate,
+        kind: gate.kind ?? (isRec(base) ? base.kind : undefined),
+        path: ["spec", "gates", name, "paths"],
+      });
+    }
+  }
+  for (const { gate, kind: gateKind, path } of gates) {
+    if (gateKind !== "builtin.protected_paths") continue;
+    const globs = inlineGlobs(gate.paths, path);
+    const { invalid } = parseGlobs(globs.map((g) => g.glob));
+    const unmatched = [...globs];
+    for (const bad of invalid) {
+      // Consume the matched entry, so a repeated invalid glob reports each occurrence.
+      const index = unmatched.findIndex((g) => g.glob === bad.pattern);
+      const at = index === -1 ? undefined : unmatched.splice(index, 1)[0];
+      r.add(
+        entry,
+        "error",
+        "invalid-paths-glob",
+        `protected-path glob ${JSON.stringify(bad.pattern)} could not be read (${bad.error}); the protected_paths gate refuses it`,
+        at?.path ?? path,
+      );
+    }
+  }
+}
+
 export function checkReferences(
   ws: Workspace,
   entry: DocEntry,
@@ -263,6 +326,7 @@ export function checkReferences(
   r: Reporter,
 ): void {
   checkProtectedPathsFiles(ws, entry, kind, effective, r);
+  checkInlineProtectedGlobs(entry, kind, effective, r);
   const names = new Map<Target, Set<string>>();
   const repoNames = (k: Kind) => new Set(entriesOf(ws, k).flatMap((e) => (e.name ? [e.name] : [])));
   names.set("profile", repoNames("TaskProfile"));

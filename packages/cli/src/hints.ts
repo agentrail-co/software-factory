@@ -112,7 +112,7 @@ const BY_CODE: Record<string, string> = {
   "invalid-paths-file":
     "Point `paths_file:` at a regular file inside .factory/ (not a symlink, not a path that leaves .factory/).",
   "invalid-paths-glob":
-    "Fix the glob on the named line of the paths file: one glob per line, relative to the repository root, with no spaces.",
+    "Fix the glob (on the named line of the paths file, or the inline `paths:` entry): a path glob relative to the repository root, with no spaces, not empty or `.`.",
   "empty-paths-file":
     "Add at least one glob to the paths file (one per line), or set inline `paths:` on the gate.",
   "cel-error":
