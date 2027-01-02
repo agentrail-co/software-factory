@@ -129,7 +129,7 @@ import type { AgentsInput, AgentsStarted } from "./up-agents-types.ts";
 import { wireContext, workItemContextSeeds } from "./up-context.ts";
 import { wireContextPrompt, wireCoordinatorCredentials } from "./up-context-prompt.ts";
 import { addDomainEffectors } from "./up-domains.ts";
-import { laneExecutor } from "./up-executor.ts";
+import { laneExecutor, reportFailures } from "./up-executor.ts";
 import { factoryMcpGitAccess } from "./up-factory-mcp.ts";
 import { coordinatorFilteredDomain } from "./up-filtered.ts";
 import { forgeCloneUrl, forgeEffectors, forgeGitAuth, forgeRepoResolver } from "./up-forge.ts";
@@ -947,7 +947,7 @@ export async function prepareAgents(input: AgentsInput): Promise<WorkspaceAgents
       }
     },
     engine,
-    executor,
+    executor: reportFailures(executor, warn),
     gates,
     effectors,
     ...(observer && { observer }),

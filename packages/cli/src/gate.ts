@@ -65,6 +65,7 @@ import { GATE_EXIT, type GateRunArgs } from "./gate-args.ts";
 import { allowDirect, loadFactoryConfig } from "./gate-config.ts";
 import { intakeCel } from "./intake-cel.ts";
 import { allEvents, openLog, type StoreRuntime } from "./ledger.ts";
+import { oneLine } from "./util.ts";
 
 const exec = promisify(execFile);
 
@@ -271,21 +272,16 @@ function judgeFindings(row: EvidenceCard["gates"][number] | undefined) {
  */
 function findingLines(row: EvidenceCard["gates"][number] | undefined): string {
   const findings = judgeFindings(row) ?? [];
-  const clean = (s: string) =>
-    s
-      .replace(/[\p{Cc}\p{Cf}]+/gu, " ")
-      .replace(/\s+/g, " ")
-      .trim();
   const lines = [...findings]
     .sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity))
     .slice(0, FINDINGS_SHOWN)
     .map((f) => {
-      const chars = [...clean(f.message)];
+      const chars = [...oneLine(f.message)];
       const message =
         chars.length > FINDING_CHARS
           ? `${chars.slice(0, FINDING_CHARS - 1).join("")}…`
           : chars.join("");
-      const where = f.path ? `${clean(f.path)}${f.line ? `:${f.line}` : ""}: ` : "";
+      const where = f.path ? `${oneLine(f.path)}${f.line ? `:${f.line}` : ""}: ` : "";
       return `    [${f.severity}] ${where}${message}\n`;
     });
   const more = findings.length - lines.length;
